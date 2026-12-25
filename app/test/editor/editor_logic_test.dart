@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/editor/isn_lexer.dart';
 import 'package:isn_workbench/editor/notation_style.dart';
+import 'package:isn_workbench/editor/program_export.dart';
 import 'package:isn_workbench/editor/quick_fixes.dart';
 import 'package:isn_workbench/editor/source_semantics.dart';
 
@@ -137,6 +140,22 @@ void main() {
       final times = f.formatEditUpdate(at('a'), at('a*'));
       final typed = f.formatEditUpdate(times, at('a·b'));
       expect(f.formatEditUpdate(typed, at('a·')).text, 'a·');
+    });
+  });
+
+  group('program export', () {
+    test('writes the source verbatim as UTF-8 .isn', () {
+      const source = '\uFEFFh() {\r\n\t[0_t => 5ₜ] : 2*t·3,\n}';
+      final file = exportProgram((
+        study: 'orbit/../a:b',
+        id: 3,
+        source: source,
+        inputs: const {},
+        imports: const [],
+      ));
+      expect(file.name, 'orbit-..-a-b.isn');
+      expect(file.bytes, utf8.encode(source));
+      expect(file.bytes.take(3), [0xEF, 0xBB, 0xBF]);
     });
   });
 

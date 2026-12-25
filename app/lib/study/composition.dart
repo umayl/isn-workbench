@@ -119,8 +119,9 @@ final class Composition {
     final start = _unit(span['start']);
     if (start == null) return null;
     for (final segment in _segments) {
-      if (segment.start <= start && start < segment.end)
+      if (segment.start <= start && start < segment.end) {
         return segment.document;
+      }
     }
     return null;
   }

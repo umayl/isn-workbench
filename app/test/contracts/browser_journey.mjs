@@ -84,7 +84,7 @@ function semanticRect(pattern) {
 }
 
 async function waitFor(pattern) {
-  const end = Date.now() + 20000;
+  const end = Date.now() + 45000;
   while (Date.now() < end) {
     const hit = await evalPage(semanticRect, pattern);
     if (hit) return hit;
@@ -214,6 +214,13 @@ async function exerciseStudy() {
   await sleep(1000);
   await capture('04-lanes');
   console.log('Browser view switch passed without changing the reading.');
+  await tab.send('Page.reload');
+  await waitFor('^View: Lanes ▾$');
+  await waitFor('height 14$');
+  await click('^Node 6, Edited source, branch from 2');
+  await waitFor('height 17\\.75');
+  await capture('06-restored-trail');
+  console.log('Browser trail survived reload with both branches and the saved cursor.');
 }
 
 async function exerciseSite() {

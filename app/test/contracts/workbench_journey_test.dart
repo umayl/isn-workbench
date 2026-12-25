@@ -6,6 +6,8 @@ import 'package:isn_core/isn_core.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/shell/workbench_controller.dart';
 import 'package:isn_workbench/study/reading_notation.dart';
+import 'package:isn_workbench/trail/storage/trail_storage.dart';
+import 'package:isn_workbench/trail/trail_store.dart';
 
 import 'workbench_journey.dart';
 
@@ -25,7 +27,7 @@ void main() {
     return WorkbenchController.open(
       initial: initial,
       engine: _NativeJourneyEngine(core),
-      trail: _JourneyTrailStore(),
+      trail: PersistentTrailStore(MemoryTrailStorage()),
       editPause: Duration.zero,
     );
   });
@@ -151,30 +153,5 @@ final class _NativeJourneyEngine implements StudyEngine {
     int length(String key) =>
         utf8.decode(bytes.sublist(0, span[key] as int)).length;
     return (document: document, start: length('start'), end: length('end'));
-  }
-}
-
-final class _JourneyTrailStore implements TrailStore {
-  final _graphs = <StudyId, TrailGraph>{};
-
-  @override
-  Future<TrailGraph?> restore(StudyId study) async => _graphs[study];
-
-  @override
-  Future<void> append(StudyId study, TrailNode node) async {
-    final current = _graphs[study];
-    expect(node.parent, current?.cursor);
-    expect(current?.nodes.containsKey(node.id), isNot(true));
-    _graphs[study] = (
-      cursor: node.id,
-      nodes: Map.unmodifiable({...?current?.nodes, node.id: node}),
-    );
-  }
-
-  @override
-  Future<void> moveCursor(StudyId study, TrailId node) async {
-    final graph = _graphs[study]!;
-    expect(graph.nodes, contains(node));
-    _graphs[study] = (cursor: node, nodes: graph.nodes);
   }
 }

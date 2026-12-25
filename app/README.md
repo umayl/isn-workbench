@@ -82,9 +82,9 @@ place without a progress message. The editor preserves the draft's exact
 source text. Until a broken draft recovers, the last valid revision stays
 on the canvas, and the editor links to its errors.
 
-The temporary trail keeps model edits and observations for the open
-session. Undo appends a reversing edit; trail return restores a node
-without erasing later choices. The persistent store, full editor,
-repository intake, solvers, and full Settings are separate packages not
-yet connected to the shell. See [the contract](WORKBENCH-CONTRACT.md) for
-the site handoff, ownership, and acceptance journey.
+The trail keeps model edits and observations across reloads in this
+browser. Undo appends a reversing edit; trail return restores a node
+without erasing later choices. Opening a pinned site example starts a
+fresh trail. The full trail view, editor, repository intake, solvers,
+and Settings are not yet connected. See [the contract](WORKBENCH-CONTRACT.md)
+for the site handoff, ownership, and acceptance journey.

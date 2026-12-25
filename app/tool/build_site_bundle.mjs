@@ -9,9 +9,11 @@
 // The workbench's headers are merged into <out>/_headers between marker comments, and any
 // redirect of /workbench or /workbench/ is dropped from <out>/_redirects. Nothing is deployed.
 import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { firstFrame } from './first_frame.mjs';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 
 // Brotli at the quality an edge compresses on the fly, not the slow maximum.
@@ -70,17 +72,37 @@ const bundled = ['theme', 'studies'].flatMap((dir) => {
 });
 const fetched = ['assets/FontManifest.json', ...font, ...bundled, 'isn_bridge.wasm']
   .filter((href) => existsSync(join(target, href)));
-const ground = JSON.parse(readFileSync(join(APP, 'assets', 'theme', 'b-dark.json'), 'utf8')).global.surface.ground;
+const theme = JSON.parse(readFileSync(join(APP, 'assets', 'theme', 'b-dark.json'), 'utf8'));
+// The study the workbench opens with: its source is the first frame's text.
+const opened = /const fallingBallSource = '''([\s\S]*?)''';/
+  .exec(readFileSync(join(APP, 'lib', 'canvas', 'falling_ball.dart'), 'utf8'));
+if (!opened) throw new Error('lib/canvas/falling_ball.dart has no fallingBallSource');
+const frame = firstFrame({ source: opened[1], theme });
+// The page's own small scripts run inline, so none waits behind the large downloads for its
+// turn on the connection before the parser (and so the first frame) can go on.
+const inline = (name) => {
+  const script = readFileSync(join(target, name), 'utf8').trim();
+  rmSync(join(target, name));
+  return { tag: `<script>${script}</script>`, hash: `'sha256-${createHash('sha256').update(script).digest('base64')}'` };
+};
+const engine = inline('preload_engine.js');
+const returnToExample = inline('return_to_example.js');
 const head = [
   '  <meta name="color-scheme" content="dark">',
-  `  <style>html, body { background: ${ground}; }</style>`,
+  frame.head,
   '  <link rel="preload" href="flutter_bootstrap.js" as="script">',
   '  <link rel="preload" href="main.dart.js" as="script">',
-  '  <script src="preload_engine.js"></script>',
+  `  ${engine.tag}`,
   ...fetched.map((href) => `  <link rel="preload" href="${href}" as="fetch" crossorigin>`),
 ].join('\n');
 const index = join(target, 'index.html');
-writeFileSync(index, readFileSync(index, 'utf8').replace('</head>', `${head}\n</head>`));
+const page = readFileSync(index, 'utf8');
+if (!page.includes('<script src="return_to_example.js"></script>')) throw new Error('web/index.html no longer loads return_to_example.js');
+writeFileSync(index, page
+  .replace('</head>', `${head}\n</head>`)
+  .replace('<body>', `<body>\n${frame.body}`)
+  .replace('<script src="return_to_example.js"></script>', returnToExample.tag));
+const scriptHashes = [frame.hash, engine.hash, returnToExample.hash].join(' ');
 // Debug symbols for the engine: never fetched by the page.
 for (const name of readdirSync(join(target, 'canvaskit'), { recursive: true })) {
   if (String(name).endsWith('.symbols')) rmSync(join(target, 'canvaskit', String(name)));
@@ -92,7 +114,7 @@ for (const name of readdirSync(join(target, 'canvaskit'), { recursive: true })) 
 // and <base href>. Everything stays same-origin.
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' 'wasm-unsafe-eval'",
+  `script-src 'self' 'wasm-unsafe-eval' ${scriptHashes}`,
   "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",

@@ -81,7 +81,8 @@ const frame = firstFrame({ source: opened[1], theme });
 // The page's own small scripts run inline, so none waits behind the large downloads for its
 // turn on the connection before the parser (and so the first frame) can go on.
 const inline = (name) => {
-  const script = readFileSync(join(target, name), 'utf8').trim();
+  // Browsers hash an inline script after turning CR LF into LF, so the hash must too.
+  const script = readFileSync(join(target, name), 'utf8').replace(/\r\n?/g, '\n').trim();
   rmSync(join(target, name));
   return { tag: `<script>${script}</script>`, hash: `'sha256-${createHash('sha256').update(script).digest('base64')}'` };
 };
@@ -99,9 +100,9 @@ const index = join(target, 'index.html');
 const page = readFileSync(index, 'utf8');
 if (!page.includes('<script src="return_to_example.js"></script>')) throw new Error('web/index.html no longer loads return_to_example.js');
 writeFileSync(index, page
-  .replace('</head>', `${head}\n</head>`)
-  .replace('<body>', `<body>\n${frame.body}`)
-  .replace('<script src="return_to_example.js"></script>', returnToExample.tag));
+  .replace('</head>', () => `${head}\n</head>`)
+  .replace('<body>', () => `<body>\n${frame.body}`)
+  .replace('<script src="return_to_example.js"></script>', () => returnToExample.tag));
 const scriptHashes = [frame.hash, engine.hash, returnToExample.hash].join(' ');
 // Debug symbols for the engine: never fetched by the page.
 for (const name of readdirSync(join(target, 'canvaskit'), { recursive: true })) {

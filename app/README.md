@@ -42,6 +42,37 @@ including its `isn_bridge.wasm` next to `index.html`.
 For a deployment at `/workbench/`, build with `--base-href /workbench/`
 and serve the module from `/workbench/isn_bridge.wasm`.
 
+## Build into the website
+
+With the website built (`npm run build` in `isn-website`), from `app`:
+
+```powershell
+node tool\build_site_bundle.mjs --out build\site
+node tool\preview_site.mjs build\site
+node tool\load_report.mjs build\site
+```
+
+`build_site_bundle.mjs` builds the bridge and the release web app with
+base href `/workbench/`, then copies the site's `dist` to `build\site`
+and the app into `build\site\workbench\`. Without `--out` it writes into
+the site's `dist` itself (`--dist` or `ISN_SITE_DIST` locate it). It
+adds preload links for everything the first reading waits for, merges
+a `/workbench/*` block into `_headers` (its own CSP, which allows wasm
+compilation and the core's `blob:` worker, and `Cache-Control:
+max-age=0, must-revalidate`, because Flutter's file names are not
+hashed), and drops any `/workbench` redirect from `_redirects`. It
+deploys nothing. `--skip-build` reuses `build\web`.
+
+`preview_site.mjs` serves the result at http://127.0.0.1:8790/ with
+the Cloudflare static-assets rules: `_redirects`, `_headers`,
+trailing slashes, `404.html`, and compression. `load_report.mjs`
+loads `/workbench/` from a cold cache on emulated fast 4G (also with
+a 4x slower CPU) and slow 4G, reports bytes, first frame and the
+first exact reading, and opens a §79 link to a fixture snapshot. It
+uses `playwright-core` from `isn-website` and Edge or Chrome. It
+exits non-zero over 3 s on fast 4G or on any console error or CSP
+violation.
+
 For `flutter test`, first run `dart run tool\build_bridge.dart native` from
 `packages\isn_core`. The scrub test uses the actual native bridge.
 With a web build served on port 8483 and a test Chrome instance listening

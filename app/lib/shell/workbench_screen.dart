@@ -171,16 +171,18 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
       _ => <String>[],
     };
     if (!_bounded(context.model.source) || queries.isEmpty) {
-      if (mounted)
+      if (mounted) {
         setState(() => _traceResult = (paths: const [], gaps: const {}));
+      }
       return;
     }
     try {
       final result = await _engine!.trace(context, queries, [
         for (var step = 0; step <= _lastStep; step += 5) coordinateAt(step),
       ]);
-      if (mounted && ticket == _traceTicket)
+      if (mounted && ticket == _traceTicket) {
         setState(() => _traceResult = result);
+      }
     } on Object catch (error) {
       if (mounted && ticket == _traceTicket) {
         setState(() {

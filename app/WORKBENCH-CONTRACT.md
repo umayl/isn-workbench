@@ -45,11 +45,18 @@ shared test separately.
   document with its recorded revision; the runtime converts ISN's byte
   spans at its boundary. The model source document ID is
   `${model.study}:${model.id}` and its offsets refer to the verbatim model
-  text, not the combined evaluation program. Mark and channel sources are
+  text, not the combined evaluation program. An imported file's document
+  ID is `importDocumentOf(source)`: `github:owner/repo/path@sha` or
+  `local:name#contentId`, in every package. Mark and channel sources are
   not the same as transitive dependencies. `null` dependencies mean unknown,
   not “all marks”. Only marks with known intersections with
   `DraftCheck.affected` go stale. Do not darken the whole surface. Never
-  fabricate a range.
+  fabricate a range. `StudyDiagnostic.fixes` holds only the core's proved
+  rewrites (empty when none); a hint has one only when the rewrite changes
+  no reading, and the editor applies it as an ordinary edit.
+- `ViewState.spread` is VISN's scene `spread` object (e.g.
+  `{stream: f, index: row}`), passed through to the scene request so a view
+  such as Lanes draws every stream; `null` draws only `query`.
 - Keep the core's presentation of numbers and expressions; presentation
   may map the pinned core's ASCII operators to README notation and round
   an approximate display. This is never applied to source, underlying

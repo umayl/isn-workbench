@@ -9,6 +9,7 @@ List<StudyDiagnostic> checkTheme(String document, String content) {
   final diagnostics = <StudyDiagnostic>[];
   void report(DiagnosticSeverity severity, String code, String message) =>
       diagnostics.add((
+        fixes: const <DiagnosticFix>[],
         severity: severity,
         code: code,
         message: message,

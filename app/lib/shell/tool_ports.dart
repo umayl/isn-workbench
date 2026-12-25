@@ -248,6 +248,7 @@ final class ShellBridgeEngine implements StudyEngine {
   ) => List.unmodifiable([
     for (final row in (json['diagnostics'] as List).cast<_Json>())
       (
+        fixes: const <DiagnosticFix>[],
         severity: DiagnosticSeverity.values.byName(row['severity'] as String),
         code: row['code'] as String,
         message: row['message'] as String,

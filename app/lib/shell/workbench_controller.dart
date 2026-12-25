@@ -236,6 +236,7 @@ final class WorkbenchController implements WorkbenchSession {
         source: artifact.content,
         query: _displayed.view.query,
         origin: artifact,
+        spread: null,
         acceptedBindings: null,
       ));
       return;
@@ -337,6 +338,7 @@ final class WorkbenchController implements WorkbenchSession {
       source: view.source,
       query: view.query,
       origin: view.origin,
+      spread: null,
       acceptedBindings: offer,
     ));
   }

@@ -129,6 +129,7 @@ final class _NativeJourneyEngine implements StudyEngine {
     return [
       for (final diagnostic in (json['diagnostics'] as List).cast<_Json>())
         (
+          fixes: const <DiagnosticFix>[],
           severity: DiagnosticSeverity.values.byName(
             diagnostic['severity'] as String,
           ),

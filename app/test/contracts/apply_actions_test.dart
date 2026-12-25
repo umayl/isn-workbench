@@ -143,6 +143,7 @@ void main() {
       source: 'x: r',
       query: displayed.view.query,
       origin: null,
+      spread: null,
       acceptedBindings: null,
     );
     intake.offer = (

@@ -596,6 +596,7 @@ final class _Diagnostics {
           .where((label) => label['primary'] == true)
           .firstOrNull;
       _seen.add((
+        fixes: const <DiagnosticFix>[],
         severity:
             DiagnosticSeverity.values.asNameMap()[diagnostic['severity']] ??
             DiagnosticSeverity.error,
@@ -610,6 +611,7 @@ final class _Diagnostics {
       _seen.addAll(diagnostics);
 
   void engine(String code, String message) => _seen.add((
+    fixes: const <DiagnosticFix>[],
     severity: DiagnosticSeverity.error,
     code: code,
     message: message,

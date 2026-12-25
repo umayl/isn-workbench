@@ -30,6 +30,7 @@ ViewState editedView(ViewState view, String source) {
     source: source,
     query: view.query,
     origin: null,
+    spread: null,
     acceptedBindings: null,
   );
 }

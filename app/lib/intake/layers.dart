@@ -132,6 +132,7 @@ List<StudyDiagnostic> _diagnostics(
       final primary = labels.where((l) => l['primary'] == true).firstOrNull;
       final span = primary?['span'] as Map?;
       return (
+        fixes: const <DiagnosticFix>[],
         severity: _severity(item['severity'] as String?),
         code: item['code'] as String? ?? '',
         message: item['message'] as String? ?? '',
@@ -325,6 +326,7 @@ final class LayeredProgram {
             .toSet();
         if (over.isEmpty) continue;
         clashes.add((
+          fixes: const <DiagnosticFix>[],
           severity: DiagnosticSeverity.warning,
           code: 'layer-overridden',
           message:

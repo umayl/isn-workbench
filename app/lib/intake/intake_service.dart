@@ -56,6 +56,7 @@ final class CoreIntakeService implements IntakeService {
     final document = documentOf(source);
     if (content.trim().isEmpty) {
       diagnostics.add((
+        fixes: const <DiagnosticFix>[],
         severity: DiagnosticSeverity.error,
         code: 'import-empty',
         message: '$document is empty.',
@@ -81,6 +82,7 @@ final class CoreIntakeService implements IntakeService {
         diagnostics.addAll(await program.check(respond));
         if ((program.streams[document] ?? const []).isEmpty) {
           diagnostics.add((
+            fixes: const <DiagnosticFix>[],
             severity: DiagnosticSeverity.error,
             code: 'view-empty',
             message: '$document defines no view stream to draw with.',
@@ -91,6 +93,7 @@ final class CoreIntakeService implements IntakeService {
         final (imports, replaced) = _withImport(model.imports, artifact);
         if (replaced case final old?) {
           diagnostics.add((
+            fixes: const <DiagnosticFix>[],
             severity: DiagnosticSeverity.info,
             code: 'import-update',
             message:
@@ -100,6 +103,7 @@ final class CoreIntakeService implements IntakeService {
         }
         if (model.imports.any((a) => sameSource(a.source, source))) {
           diagnostics.add((
+            fixes: const <DiagnosticFix>[],
             severity: DiagnosticSeverity.info,
             code: 'import-present',
             message: '$document is already imported; applying changes nothing.',
@@ -119,6 +123,7 @@ final class CoreIntakeService implements IntakeService {
         diagnostics.addAll(await program.check(respond));
         if ((program.streams[document] ?? const []).isEmpty) {
           diagnostics.add((
+            fixes: const <DiagnosticFix>[],
             severity: DiagnosticSeverity.error,
             code: 'import-defines-nothing',
             message: '$document defines no streams.',

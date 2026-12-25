@@ -87,6 +87,7 @@ void main() {
             diagnostics: [
               if (broken)
                 (
+                  fixes: const <DiagnosticFix>[],
                   severity: DiagnosticSeverity.error,
                   code: 'parse',
                   message: 'Expected an expression.',

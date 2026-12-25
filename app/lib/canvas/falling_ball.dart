@@ -39,6 +39,7 @@ orbit(f, r) {
 }
 ''',
   origin: null,
+  spread: null,
   acceptedBindings: null,
 );
 
@@ -58,6 +59,7 @@ lanes(f, offset) {
 }
 ''',
   origin: null,
+  spread: null,
   acceptedBindings: null,
 );
 

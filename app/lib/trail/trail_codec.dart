@@ -157,6 +157,7 @@ Map<String, Object?> _view(ViewState view) => {
   'label': view.label,
   'source': view.source,
   'query': view.query,
+  'spread': ?view.spread,
   'origin': view.origin == null ? null : _artifact(view.origin!),
   'acceptedBindings': view.acceptedBindings == null
       ? null
@@ -171,6 +172,7 @@ ViewState _readView(Object? raw) {
     source: json['source'] as String,
     query: json['query'] as String,
     origin: json['origin'] == null ? null : _readArtifact(json['origin']),
+    spread: (json['spread'] as Map?)?.cast<String, String>(),
     acceptedBindings: json['acceptedBindings'] == null
         ? null
         : _readOffer(json['acceptedBindings']),

@@ -14,6 +14,7 @@ const _dropView = (
   source: 'drop() {\n    [⇒] : { mark: dot, x: t, y: height(t) },\n}\n',
   query: 'drop',
   origin: null,
+  spread: null,
   acceptedBindings: null,
 );
 
@@ -98,6 +99,7 @@ void main() {
           'y: level(t) },\n}\n',
       query: 'orbit',
       origin: null,
+      spread: null,
       acceptedBindings: null,
     );
     final frame = await engine.read(
@@ -147,6 +149,7 @@ void main() {
         source: 'orbit() {\n    [⇒] : { mark: dot, x: (r + height(t))·cos(turn·t) },\n}\n',
         query: 'orbit',
         origin: null,
+        spread: null,
         acceptedBindings: offer,
       );
       final model = _model(source, inputs: {'r': '10'});

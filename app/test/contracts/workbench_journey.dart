@@ -12,6 +12,7 @@ const _view = (
   source: 'lanes() {\n  [⇒] : { mark: dot, x: t, y: height(t) },\n}\n',
   query: 'lanes()',
   origin: null,
+  spread: null,
   acceptedBindings: null,
 );
 

@@ -7,6 +7,7 @@ import 'package:isn_workbench/editor/quick_fixes.dart';
 import 'package:isn_workbench/editor/source_semantics.dart';
 
 StudyDiagnostic _diagnostic(String code) => (
+  fixes: const <DiagnosticFix>[],
   severity: DiagnosticSeverity.error,
   code: code,
   message: code,

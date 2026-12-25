@@ -224,7 +224,7 @@ void main() {
         final clash = preview.diagnostics.firstWhere(
           (d) => d.code == 'layer-overridden',
         );
-        expect(clash.range?.document, 'decay.isn (${contentIdOf(content)})');
+        expect(clash.range?.document, 'local:decay.isn#${contentIdOf(content)}');
       },
     );
 
@@ -562,6 +562,7 @@ void main() {
               source: orbit,
               query: 'orbit(height)',
               origin: null,
+              spread: null,
               acceptedBindings: null,
             ),
             coordinate: base.coordinate,

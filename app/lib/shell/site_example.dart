@@ -117,6 +117,7 @@ final class SiteStudy {
           source: item['source'] as String,
           query: item['query'] as String,
           origin: null,
+          spread: null,
           acceptedBindings: null,
         ),
     ];

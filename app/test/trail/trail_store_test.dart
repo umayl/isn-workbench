@@ -81,6 +81,7 @@ void main() {
       source: 'orbit(f) {}',
       query: 'orbit(height)',
       origin: pinned,
+      spread: null,
       acceptedBindings: (
         id: 'offer-1',
         revision: 2,

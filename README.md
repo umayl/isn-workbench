@@ -25,6 +25,21 @@ packages/isn_core/         Dart: the same behind one interface, on the desktop a
 .github/workflows/ci.yml   the Rust and Dart tests, on Linux, Windows and macOS
 ```
 
+The Flutter app is built from packages in `app/lib/`, each handling one surface of the workbench:
+
+| Package | Holds |
+| --- | --- |
+| `study/` | The study engine: reads from ISN and VISN, maps diagnostics and readings, and holds the model at the scrubbed coordinate. |
+| `editor/` | The source editor: renders the ISN text, emits edits with source ranges for validation and reading, and displays diagnostics and quick fixes. |
+| `trail/` | The session trail: a graph of every choice made, with a store that persists appends atomically, and a UI that walks back and forth. |
+| `intake/` | Intake service: previews views, libraries, themes and data before import, and resolves remote sources without modifying live state. |
+| `shell/` | The main shell: composes one `WorkbenchSession`, routes commands from each package, owns the viewport and canvas layout. |
+| `preferences/` | Preferences store: holds user settings, theme tokens, and keyboard shortcuts. |
+| `canvas/` | The drawing canvas: renders VISN scenes from the study engine without knowing ISN or VISN. |
+| `contracts/` | Integration seams: shared types and the boundary between packages. |
+
+Each package owns its test directory and publishes a stable interface. See [app/WORKBENCH-CONTRACT.md](app/WORKBENCH-CONTRACT.md) for the full seam between packages.
+
 ### I.A. The bridge: `native/isn_bridge`
 
 The ISN core meets a host at `isn::api::respond`. It takes a request in the shape of the core's [docs/json.md](https://github.com/umayl/isn/blob/fe6c7b3429b045fc84d68c23d5746e315f50cb98/docs/json.md) and returns the response, and `isn json` is the same function on standard input and output. VISN reads a view with `visn::scene`, documented in [docs/scene.md](https://github.com/umayl/visn/blob/7b0df5fb556cf39f634d606e55d32c19b9f7f4fb/docs/scene.md). Both share an ABI that dart:ffi on the desktop and JavaScript on the web call without generated glue. One crate builds both the native library and the `wasm32-unknown-unknown` module.

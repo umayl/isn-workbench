@@ -1,6 +1,10 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/history/history.dart';
+import 'package:isn_workbench/history/history_panel.dart';
 
 import '../study/support.dart';
 
@@ -203,6 +207,94 @@ void main() {
       final search = await replay.findChange(steps, 2, query);
       expect(search.change!.step.index, 2);
       expect(search.change!.before.hasReading, isFalse);
+    });
+  });
+
+  group('panel', () {
+    Future<List<WorkbenchAction>> pumpPanel(
+      WidgetTester tester,
+      TrailGraph trail,
+    ) async {
+      final actions = <WorkbenchAction>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ReadAcrossEditsPanel(
+              replay: HistoryReplay(_FakeEngine()),
+              trail: trail,
+              query: _query,
+              onAction: actions.add,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return actions;
+    }
+
+    testWidgets(
+      'plots the branch, reports the change and returns by keyboard',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final full = _trail(['v: 1', 'v: 1 +!', 'v: 2', 'v: 2', 'v: 3']);
+        // The cursor was returned to 3ₜ; 4ₜ stays on the branch, after it.
+        final actions = await pumpPanel(tester, (
+          cursor: 'n3',
+          nodes: full.nodes,
+        ));
+        expect(
+          find.text('2ₜ  no reading  →  2   Edit 2', findRichText: true),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel(
+            RegExp(r'^v across 5 steps: 3 changes, 1 without a reading'),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.bySemanticsLabel(RegExp(r'^v across')));
+        await tester.sendKeyEvent(LogicalKeyboardKey.home);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(
+          find.textContaining('no reading — the program has errors'),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        expect(actions.single, isA<ReturnToTrail>());
+        expect((actions.single as ReturnToTrail).node, 'n1');
+
+        await tester.tap(find.text('Show every change'));
+        await tester.pumpAndSettle();
+        expect(find.text('EVERY CHANGE'), findsOneWidget);
+        expect(find.textContaining('→', findRichText: true), findsNWidgets(4));
+        semantics.dispose();
+      },
+    );
+
+    testWidgets('right click on a value offers Read across edits', (
+      tester,
+    ) async {
+      var opened = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: ReadAcrossEditsTarget(
+                stream: 'v',
+                onRead: () => opened++,
+                child: const Text('1/3'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('1/3'), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(readAcrossEditsLabel));
+      await tester.pumpAndSettle();
+      expect(opened, 1);
     });
   });
 }

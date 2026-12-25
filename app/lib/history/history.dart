@@ -324,7 +324,9 @@ final class _Read {
     if (value == null) {
       final unplaced = errors.where((d) => d.range == null).firstOrNull;
       return HistoryReading.none(
-        unplaced?.message ?? '`$stream` is not defined at this step',
+        unplaced == null
+            ? '`$stream` is not defined at this step'
+            : 'the program has errors: ${unplaced.message}',
       );
     }
     if (value.kind == ReadingKind.error) {

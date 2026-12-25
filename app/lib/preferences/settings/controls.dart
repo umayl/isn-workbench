@@ -389,8 +389,8 @@ class _Highlighted extends StatelessWidget {
 }
 
 /// A small outlined label: "shared", "site only", "AA 5.2:1".
-class Badge extends StatelessWidget {
-  const Badge(this.text, {super.key, this.failing = false, this.tooltip});
+class SettingBadge extends StatelessWidget {
+  const SettingBadge(this.text, {super.key, this.failing = false, this.tooltip});
 
   final String text;
   final bool failing;

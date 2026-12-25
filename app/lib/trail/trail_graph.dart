@@ -207,3 +207,43 @@ TrailNode openedExampleRoot({
   label: 'Opened $example @ $revision',
   touched: const [],
 );
+
+/// The study a site link opens. The same pinned example, view and bindings
+/// always name the same study, so a reload resumes its persisted trail
+/// instead of starting another one.
+StudyId siteStudyId({
+  required String revision,
+  required String path,
+  required String view,
+  required Map<String, String> inputs,
+}) {
+  final bindings = [
+    for (final key in inputs.keys.toList()..sort())
+      '${Uri.encodeComponent(key)}=${Uri.encodeComponent(inputs[key]!)}',
+  ].join('&');
+  return 'example:$revision:${Uri.encodeComponent(path)}'
+      ':${Uri.encodeComponent(view)}:$bindings';
+}
+
+/// Whether a restored trail starts from [baseline]: the same source, inputs,
+/// imports and view. A trail that does not must not be resumed, because its
+/// root is the immutable baseline every later step forks from.
+bool sameBaseline(TrailGraph graph, TrailContext baseline) {
+  final root = graph.nodes.values.where((n) => n.parent == null).firstOrNull;
+  if (root == null) return false;
+  final (:model, :view, coordinate: _) = root.context;
+  final want = baseline.model;
+  return model.source == want.source &&
+      _sameMap(model.inputs, want.inputs) &&
+      model.imports.length == want.imports.length &&
+      [
+        for (final (i, a) in model.imports.indexed)
+          a.destination.name == want.imports[i].destination.name &&
+              a.content == want.imports[i].content,
+      ].every((same) => same) &&
+      view.id == baseline.view.id &&
+      view.source == baseline.view.source;
+}
+
+bool _sameMap(Map<String, String> a, Map<String, String> b) =>
+    a.length == b.length && a.entries.every((e) => b[e.key] == e.value);

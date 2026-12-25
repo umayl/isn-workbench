@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
+import 'package:isn_workbench/trail/trail_codec.dart';
 import 'package:isn_workbench/trail/trail_graph.dart';
 import 'package:isn_workbench/trail/trail_impact.dart';
 
@@ -73,6 +74,37 @@ void main() {
     expect(root.label, 'Opened falling-ball @ 7b0df5f');
     expect(root.kind, TrailKind.initial);
     expect(root.parent, isNull);
+  });
+
+  test('§79 a site link names one study, so a reload resumes its trail', () {
+    StudyId id(Map<String, String> inputs, {String view = 'orbit'}) =>
+        siteStudyId(
+          revision: '7b0df5f',
+          path: 'a/b.isn',
+          view: view,
+          inputs: inputs,
+        );
+    expect(id({'g': '9.8', 'h': '1'}), id({'h': '1', 'g': '9.8'}));
+    expect(id({'g': '9.8'}), isNot(id({'g': '9.81'})));
+    expect(id({'a': '1&b=2'}), isNot(id({'a': '1', 'b': '2'})));
+    expect(id(const {}), isNot(id(const {}, view: 'height')));
+  });
+
+  test('§79 a restored trail resumes only from the same baseline', () {
+    final root = openedExampleRoot(
+      example: 'falling-ball',
+      revision: '7b0df5f',
+      context: initialContext(study, height: 12),
+    );
+    final restored = decodeTrail(
+      study,
+      encodeTrail(
+        study,
+        graphOf('2', [root, node('2', '1', TrailKind.modelEdit, 2)]),
+      ),
+    );
+    expect(sameBaseline(restored, initialContext(study, height: 12)), isTrue);
+    expect(sameBaseline(restored, initialContext(study, height: 14)), isFalse);
   });
 
   group('impact before committing', () {

@@ -1,8 +1,30 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:isn_core/isn_core.dart';
 import 'package:isn_workbench/main.dart';
+import 'package:isn_workbench/study.dart';
+import 'package:isn_workbench/study/reading_notation.dart';
+
+String _nativeModule() {
+  final library = Platform.isWindows
+      ? 'isn_bridge.dll'
+      : Platform.isMacOS
+      ? 'libisn_bridge.dylib'
+      : 'libisn_bridge.so';
+  final path = Directory.current.uri
+      .resolve('../packages/isn_core/build/$library')
+      .toFilePath();
+  expect(
+    File(path).existsSync(),
+    isTrue,
+    reason: 'Build the native bridge first.',
+  );
+  return path;
+}
 
 Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
   await tester.runAsync(() async {
@@ -16,32 +38,39 @@ Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
 }
 
 void main() {
+  test(
+    'generated expression adapts the core’s display to ISN notation',
+    () async {
+      final core = await IsnCore.open(module: _nativeModule());
+      addTearDown(core.close);
+      final response = await core.respond(
+        studyRequest('', '1/3·a^2·b - y + 1/7', 0),
+      );
+      final json =
+          jsonDecode((response as Responded).json) as Map<String, dynamic>;
+      final display = json['reading']['value']['display'] as String;
+      expect(readingNotation(display), '1/3·a^2·b − y + 1/7');
+      expect(readingNotation('2ₜ + g·t²/2'), '2ₜ + g·t²/2');
+    },
+  );
+
   testWidgets(
     'a held scrub retains the completed reading without status text',
     (tester) async {
-      final library = Platform.isWindows
-          ? 'isn_bridge.dll'
-          : Platform.isMacOS
-          ? 'libisn_bridge.dylib'
-          : 'libisn_bridge.so';
-      final module = Directory.current.uri
-          .resolve('../packages/isn_core/build/$library')
-          .toFilePath();
-      expect(
-        File(module).existsSync(),
-        isTrue,
-        reason: 'Build the native bridge first.',
-      );
-
       final slider = find.byType(Slider);
       final height = find.textContaining(RegExp(r'^height  '));
       final x = find.textContaining(RegExp(r'^x  '));
       final y = find.textContaining(RegExp(r'^y  '));
 
       await tester.runAsync(
-        () => tester.pumpWidget(WorkbenchApp(module: module)),
+        () => tester.pumpWidget(WorkbenchApp(module: _nativeModule())),
       );
       await _pumpUntil(tester, () => height.evaluate().isNotEmpty);
+      final source = await tester.runAsync(
+        () => rootBundle.loadString(studyAsset),
+      );
+      expect(source, matches(RegExp(r'^turn: 2·π/5\r?$', multiLine: true)));
+      expect(find.text(source!), findsOneWidget);
       final previous = [
         height,
         x,

@@ -3,6 +3,8 @@ import 'dart:ui';
 
 import 'package:isn_core/isn_core.dart';
 
+import 'study/reading_notation.dart';
+
 // This study's declared domain and bounds; see app/README.md.
 const studyAsset = 'assets/studies/falling-ball.isn';
 const firstTime = 0;
@@ -52,7 +54,7 @@ final class OrbitReading {
     if (at == null || at['float'] != step / stepsPerSecond) {
       throw const StudyIssue('VISN did not read the selected coordinate.');
     }
-    time = at['display'] as String;
+    time = readingNotation(at['display'] as String);
     final marks = (scene['marks'] as List).cast<_Json>();
     if (marks.isEmpty ||
         (marks.length == 1 && marks.single['drawn'] == false)) {
@@ -84,7 +86,7 @@ final class OrbitReading {
     if (reading['kind'] != 'value' || value?['type'] != 'number') {
       throw StudyIssue('No numeric height at t = $time s.');
     }
-    return value!['display'] as String;
+    return readingNotation(value!['display'] as String);
   }
 
   (double, String) _position(_Json mark, String axis) {
@@ -97,12 +99,15 @@ final class OrbitReading {
       throw StudyIssue('The VISN dot has no finite $axis position.');
     }
     if (value!['exact'] == true) {
-      return (coordinate.toDouble(), value['display'] as String);
+      return (
+        coordinate.toDouble(),
+        readingNotation(value['display'] as String),
+      );
     }
     final decimal = coordinate.toStringAsFixed(2);
     return (
       coordinate.toDouble(),
-      '≈ ${decimal == '-0.00' ? '0.00' : decimal}',
+      '≈ ${decimal == '-0.00' ? '0.00' : readingNotation(decimal)}',
     );
   }
 }

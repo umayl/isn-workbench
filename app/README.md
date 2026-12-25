@@ -7,7 +7,7 @@ seconds by dragging or tapping the slider, or tab to it and use:
 - Page Up / Page Down: 0.5 second, one tenth of this study's extent.
 - Home / End: the first or last coordinate.
 
-The interface uses the browser's light or dark preference. The instrument
+The workbench defaults to its built-in dark theme. The instrument
 fits the viewport without scrolling the page. On narrow screens the
 notation moves below it, or opens from **ISN source** on short screens.
 Only overflowing regions scroll; wheel scrolling has no added animation
@@ -37,6 +37,20 @@ including its `isn_bridge.wasm` next to `index.html`.
 For `flutter test`, first run `dart run tool\build_bridge.dart native` from
 `packages\isn_core`. The scrub test uses the actual native bridge.
 
+## Export built-in tokens for the site
+
+From `app`, run `dart run tool\export_theme_tokens.dart tokens.json`. The
+export reads `assets\theme\b-light.json` and `assets\theme\b-dark.json`;
+both remain the workbench's source of truth. It writes UTF-8 JSON with
+`version: 1` and `schemes.light` and `schemes.dark`. Each scheme contains
+`surface`, `ink`, `meaning`, `hairline` (CSS pixels), `notationFace`, and
+`motion` (durations in milliseconds). Colour aliases such as `@ink.3`
+refer to roles in the same scheme; hex colours are RGB or RGBA.
+
+The website build maps those roles to its own CSS. The export does not
+include workbench UI or display fonts, density, or community themes. It
+does not write a browser preference or link the two surfaces.
+
 ## What is being read
 
 [`falling-ball.isn`](assets/studies/falling-ball.isn) uses the published
@@ -44,7 +58,7 @@ For `flutter test`, first run `dart run tool\build_bridge.dart native` from
 `height(t) = 10 − t` on the closed interval `[0, 5]`. The study includes the
 upstream Orbit view formula and explicitly binds its two inputs: `r = 10`, the
 maximum height on that interval, and `turn ≈ 2π / 5`, one revolution across the
-five-second extent. The source literally defines `turn: 2 · π / 5` using
+five-second extent. The source literally defines `turn: 2·π/5` using
 its own explicitly approximate decimal binding for `π`. The scrubber's
 0.01-second steps are input resolution, not samples or precomputed frames.
 

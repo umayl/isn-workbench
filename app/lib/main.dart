@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:isn_core/isn_core.dart';
 
+import 'editor/notation_text.dart';
 import 'orbit_theme.dart';
 import 'region_scroll.dart';
 import 'study.dart';
@@ -39,6 +40,7 @@ class _WorkbenchAppState extends State<WorkbenchApp> {
         debugShowCheckedModeBanner: false,
         theme: themes?.first.material,
         darkTheme: themes?.last.material,
+        themeMode: ThemeMode.dark,
         home: themes == null
             ? Scaffold(
                 body: Center(
@@ -481,8 +483,8 @@ class _StudyScreenState extends State<_StudyScreen> {
       Expanded(
         child: RegionScroll(
           child: SelectionArea(
-            child: Text(
-              source.trimRight(),
+            child: Text.rich(
+              notationSpan(source),
               style: TextStyle(
                 color: palette.notation,
                 fontFamily: palette.notationFont,

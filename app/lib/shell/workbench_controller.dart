@@ -1,0 +1,334 @@
+import 'dart:async';
+
+import '../contracts/workbench.dart';
+
+final class WorkbenchController implements WorkbenchSession {
+  WorkbenchController._(
+    this._engine,
+    this._store,
+    this._editPause,
+    this._trail,
+    this._displayed,
+  ) : _selected = _displayed.coordinate,
+      _draft = (
+        base: _displayed.model.id,
+        generation: 0,
+        source: _displayed.model.source,
+        diagnostics: const [],
+      ),
+      _revision = _trail.nodes.values
+          .map((node) => node.context.model.id)
+          .reduce((a, b) => a > b ? a : b);
+
+  static Future<WorkbenchController> open({
+    required StudyEngine engine,
+    required TrailStore trail,
+    required TrailContext initial,
+    Duration editPause = const Duration(milliseconds: 250),
+  }) async {
+    final study = initial.model.study;
+    var graph = await trail.restore(study);
+    if (graph == null) {
+      final root = (
+        id: '1',
+        parent: null,
+        kind: TrailKind.initial,
+        context: initial,
+        reverts: null,
+        label: 'Opened study',
+        touched: const <SourceRange>[],
+      );
+      await trail.append(study, root);
+      graph = (cursor: root.id, nodes: Map.unmodifiable({root.id: root}));
+    } else {
+      graph = (cursor: graph.cursor, nodes: Map.unmodifiable(graph.nodes));
+    }
+    final context = graph.nodes[graph.cursor]!.context;
+    final controller = WorkbenchController._(
+      engine,
+      trail,
+      editPause,
+      graph,
+      context,
+    );
+    controller._frame = await controller._read(context);
+    return controller;
+  }
+
+  final StudyEngine _engine;
+  final TrailStore _store;
+  final Duration _editPause;
+  final _changes = StreamController<WorkbenchState>.broadcast();
+  Future<void> _writes = Future.value();
+  TrailGraph _trail;
+  TrailContext _displayed;
+  AxisCoordinate _selected;
+  Draft _draft;
+  ReadFrame? _frame;
+  Set<SourceRange>? _affected;
+  int _revision;
+  int _ticket = 0;
+  int _scrub = 0;
+  bool _closed = false;
+
+  @override
+  WorkbenchState get state => (
+    displayed: _displayed,
+    draft: _draft,
+    selected: _selected,
+    frame: _frame,
+    trail: _trail,
+    staleMarks: _staleMarks(),
+    preview: null,
+    orbitOffer: null,
+  );
+
+  @override
+  Stream<WorkbenchState> get changes => _changes.stream;
+
+  @override
+  Future<void> dispatch(WorkbenchAction action) {
+    if (_closed) return Future.error(StateError('Closed workbench'));
+    return switch (action) {
+      EditSource(:final source) => _edit(source),
+      ScrubTo(:final coordinate) => _scrubTo(coordinate),
+      UndoModelEdit() => _write(_undo),
+      ReturnToTrail(:final node) => _write(() => _returnTo(node)),
+      InspectReading(:final label, :final touched) => _write(
+        () =>
+            _append(TrailKind.observation, _displayed, label, touched: touched),
+      ),
+      _ => Future.error(
+        UnsupportedError('No handler for ${action.runtimeType}'),
+      ),
+    };
+  }
+
+  @override
+  Future<void> close() async {
+    _closed = true;
+    await _writes;
+    await _changes.close();
+  }
+
+  Set<String> _staleMarks() {
+    final affected = _affected;
+    if (affected == null || affected.isEmpty) return const {};
+    return Set.unmodifiable({
+      for (final mark in _frame?.marks ?? const <SceneMark>[])
+        if (mark.provenance.dependencies?.any(
+              (range) => affected.any(
+                (edit) =>
+                    edit.document == range.document &&
+                    edit.start < range.end &&
+                    range.start < edit.end,
+              ),
+            ) ??
+            false)
+          mark.id,
+    });
+  }
+
+  void _emit() {
+    if (!_closed) _changes.add(state);
+  }
+
+  Future<void> _write(Future<void> Function() work) {
+    final done = _writes.then((_) {
+      if (!_closed) return work();
+    });
+    _writes = done.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return done;
+  }
+
+  Future<ReadFrame> _read(TrailContext context) async {
+    final request = (ticket: ++_ticket, context: context);
+    final result = await _engine.read(request);
+    if (result.request != request) throw StateError('Mismatched read frame');
+    return result;
+  }
+
+  Future<void> _scrubTo(AxisCoordinate coordinate) async {
+    final scrub = ++_scrub;
+    final previous = _displayed;
+    _selected = coordinate;
+    _emit();
+    final context = (
+      model: previous.model,
+      view: previous.view,
+      coordinate: coordinate,
+    );
+    final result = await _read(context);
+    if (_closed ||
+        scrub != _scrub ||
+        _displayed.model != previous.model ||
+        _displayed.view != previous.view) {
+      return;
+    }
+    _displayed = context;
+    _frame = result;
+    _emit();
+  }
+
+  Future<void> _edit(String source) async {
+    final generation = _draft.generation + 1;
+    _draft = (
+      base: _displayed.model.id,
+      generation: generation,
+      source: source,
+      diagnostics: const [],
+    );
+    _affected = null;
+    _emit();
+    await Future<void>.delayed(_editPause);
+    if (_closed || generation != _draft.generation) return;
+    await _write(() async {
+      if (generation != _draft.generation) return;
+      final base = _displayed.model;
+      final draft = (
+        base: base.id,
+        generation: generation,
+        source: source,
+        diagnostics: const <StudyDiagnostic>[],
+      );
+      final check = await _engine.validate(base, draft);
+      if (_closed ||
+          generation != _draft.generation ||
+          generation != check.generation) {
+        return;
+      }
+      if (_hasErrors(check.diagnostics)) {
+        _draft = (
+          base: base.id,
+          generation: generation,
+          source: source,
+          diagnostics: List.unmodifiable(check.diagnostics),
+        );
+        _affected = check.affected;
+        _emit();
+      } else if (source != base.source) {
+        final model = (
+          study: base.study,
+          id: ++_revision,
+          source: source,
+          inputs: base.inputs,
+          imports: base.imports,
+        );
+        await _publishModel(
+          model,
+          TrailKind.modelEdit,
+          'Edited source',
+          generation,
+        );
+      }
+    });
+  }
+
+  bool _hasErrors(List<StudyDiagnostic> diagnostics) =>
+      diagnostics.any((d) => d.severity == DiagnosticSeverity.error);
+
+  Future<void> _publishModel(
+    ModelRevision model,
+    TrailKind kind,
+    String label,
+    int generation, {
+    TrailId? reverts,
+  }) async {
+    while (!_closed && generation == _draft.generation) {
+      final context = (
+        model: model,
+        view: _displayed.view,
+        coordinate: _selected,
+      );
+      final result = await _read(context);
+      if (_closed || generation != _draft.generation) return;
+      if (context.coordinate.key != _selected.key) continue;
+      await _append(kind, context, label, reverts: reverts, notify: false);
+      _displayed = context;
+      _frame = result;
+      if (generation == _draft.generation) _restoreDraft(model);
+      _emit();
+      if (_selected.key != context.coordinate.key) await _scrubTo(_selected);
+      return;
+    }
+  }
+
+  Future<void> _undo() async {
+    final reverted = <TrailId>{};
+    for (TrailId? id = _trail.cursor; id != null;) {
+      final node = _trail.nodes[id]!;
+      id = node.parent;
+      if (node.reverts case final target?) reverted.add(target);
+      if (node.kind != TrailKind.modelEdit || reverted.contains(node.id)) {
+        continue;
+      }
+      final before = _trail.nodes[node.parent]!.context.model;
+      final model = (
+        study: before.study,
+        id: ++_revision,
+        source: before.source,
+        inputs: before.inputs,
+        imports: before.imports,
+      );
+      await _publishModel(
+        model,
+        TrailKind.revertingEdit,
+        'Undid ${node.label.toLowerCase()}',
+        _draft.generation,
+        reverts: node.id,
+      );
+      return;
+    }
+  }
+
+  Future<void> _returnTo(TrailId id) async {
+    final node = _trail.nodes[id];
+    if (node == null)
+      throw ArgumentError.value(id, 'node', 'Unknown trail node');
+    ++_scrub;
+    final result = await _read(node.context);
+    await _store.moveCursor(node.context.model.study, id);
+    ++_scrub;
+    _trail = (cursor: id, nodes: _trail.nodes);
+    _selected = node.context.coordinate;
+    _displayed = node.context;
+    _frame = result;
+    _restoreDraft(node.context.model);
+    _emit();
+  }
+
+  void _restoreDraft(ModelRevision model) {
+    _draft = (
+      base: model.id,
+      generation: _draft.generation + 1,
+      source: model.source,
+      diagnostics: const [],
+    );
+    _affected = null;
+  }
+
+  Future<void> _append(
+    TrailKind kind,
+    TrailContext context,
+    String label, {
+    TrailId? reverts,
+    List<SourceRange> touched = const [],
+    bool notify = true,
+  }) async {
+    final node = (
+      id: '${_trail.nodes.length + 1}',
+      parent: _trail.cursor,
+      kind: kind,
+      context: context,
+      reverts: reverts,
+      label: label,
+      touched: List<SourceRange>.unmodifiable(touched),
+    );
+    await _store.append(context.model.study, node);
+    _trail = (
+      cursor: node.id,
+      nodes: Map.unmodifiable({..._trail.nodes, node.id: node}),
+    );
+    if (notify) _emit();
+  }
+}

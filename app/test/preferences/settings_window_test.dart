@@ -153,4 +153,20 @@ void main() {
       contains('Primary+Shift+J'),
     );
     expect(store.keymap.isCustomised('actions.search'), isTrue);
+  });
+
+  testWidgets('Save & load shows where preferences live and resets all', (
+    tester,
+  ) async {
+    final store = await tester.runAsync(openStore);
+    await tester.runAsync(() => store!.setValue(Settings.showGrid, false));
+    await pumpSettings(tester, store!, section: SettingsSection.system);
+    expect(find.text(store.status.location), findsOneWidget);
+    expect(find.textContaining('Not saved'), findsWidgets);
+    await tester.tap(find.text('Reset everything…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Reset everything'));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(store.isModified(Settings.showGrid), isFalse);
   });}

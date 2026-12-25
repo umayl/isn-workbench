@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import '../contracts/workbench.dart';
+import '../intake/layers.dart';
 
 /// The document of a model revision's source.
 String modelDocument(ModelRevision model) => '${model.study}:${model.id}';
@@ -52,7 +53,24 @@ typedef _Segment = ({String document, int start, int end});
 
 /// A program joined from documents, mapping the core's byte spans back into them.
 final class Composition {
-  Composition._(this.text, this._segments);
+  Composition._(this.text, this._segments, [this._layered]);
+
+  /// [program], the model's layers composed by the intake, then [after], each on lines of its
+  /// own. A stream several layers define keeps every layer's entries, so the core reads it once.
+  factory Composition.layered(
+    LayeredProgram program,
+    Iterable<CompositionPart> after,
+  ) {
+    final joined = Composition.of([
+      (document: '', text: program.source),
+      ...after,
+    ]);
+    return Composition._(
+      joined.text,
+      joined._segments.skip(1).toList(growable: false),
+      program,
+    );
+  }
 
   /// Joins [parts] in order, each on lines of its own.
   factory Composition.of(Iterable<CompositionPart> parts) {
@@ -72,13 +90,42 @@ final class Composition {
     ModelRevision model, {
     String? source,
     String? document,
-  }) => Composition.of(_modelParts(model, source: source, document: document));
+  }) => Composition.of([
+    ...programLayers(model, source: source, document: document),
+    ...inputParts(model),
+  ]);
 
   /// Everything a read of [context] needs: the model's documents, then the view and its bindings.
-  factory Composition.context(TrailContext context) {
+  factory Composition.context(TrailContext context) => Composition.of([
+    ...programLayers(context.model),
+    ...contextParts(context),
+  ]);
+
+  /// The documents a model's program is layered from: its library and data imports, in order,
+  /// then its source, which is the top layer.
+  static List<CompositionPart> programLayers(
+    ModelRevision model, {
+    String? source,
+    String? document,
+  }) => [
+    for (final artifact in model.imports)
+      if (artifact.destination == ImportDestination.library ||
+          artifact.destination == ImportDestination.data)
+        (document: importDocument(artifact), text: artifact.content),
+    (document: document ?? modelDocument(model), text: source ?? model.source),
+  ];
+
+  /// The model's inputs, each `name: expression`.
+  static List<CompositionPart> inputParts(ModelRevision model) => [
+    for (final MapEntry(key: name, value: expression) in model.inputs.entries)
+      (document: inputDocument(model, name), text: '$name: $expression'),
+  ];
+
+  /// What a read of [context] adds to the model's program: its inputs, the view and its bindings.
+  static List<CompositionPart> contextParts(TrailContext context) {
     final (:model, :view, coordinate: _) = context;
-    return Composition.of([
-      ..._modelParts(model),
+    return [
+      ...inputParts(model),
       (document: viewDocument(model.study, view), text: view.source),
       if (view.acceptedBindings case final offer?)
         for (final binding in offer.bindings)
@@ -86,12 +133,16 @@ final class Composition {
             document: bindingDocument(offer, binding.name),
             text: '${binding.name}: ${binding.expression}',
           ),
-    ]);
+    ];
   }
 
   /// The source the core reads.
   final String text;
   final List<_Segment> _segments;
+  final LayeredProgram? _layered;
+
+  /// One warning for each layer a later layer overrides, in the documents of both.
+  List<StudyDiagnostic> get clashes => _layered?.clashes ?? const [];
   late final Int32List _bytes = _byteOffsets(text);
 
   /// The document [span] falls in, or `null` when it is not a source span, or does not fall
@@ -101,6 +152,9 @@ final class Composition {
     final start = _unit(span['start']);
     final end = _unit(span['end']);
     if (start == null || end == null || end < start) return null;
+    if (_layered case final program? when start < program.source.length) {
+      return end <= program.source.length ? program.locate(start, end) : null;
+    }
     for (final segment in _segments) {
       if (segment.start <= start && end <= segment.end) {
         return (
@@ -118,6 +172,9 @@ final class Composition {
     if (span is! Map || span['in'] != 'source') return null;
     final start = _unit(span['start']);
     if (start == null) return null;
+    if (_layered case final program? when start < program.source.length) {
+      return program.locate(start, start + 1)?.document;
+    }
     for (final segment in _segments) {
       if (segment.start <= start && start < segment.end) {
         return segment.document;
@@ -147,20 +204,6 @@ final class Composition {
     return null;
   }
 }
-
-Iterable<CompositionPart> _modelParts(
-  ModelRevision model, {
-  String? source,
-  String? document,
-}) => [
-  for (final artifact in model.imports)
-    if (artifact.destination == ImportDestination.library ||
-        artifact.destination == ImportDestination.data)
-      (document: importDocument(artifact), text: artifact.content),
-  (document: document ?? modelDocument(model), text: source ?? model.source),
-  for (final MapEntry(key: name, value: expression) in model.inputs.entries)
-    (document: inputDocument(model, name), text: '$name: $expression'),
-];
 
 bool _endsLine(StringBuffer text) {
   final last = text.toString();

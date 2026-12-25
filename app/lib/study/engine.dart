@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'package:isn_core/isn_core.dart';
 
 import '../contracts/workbench.dart';
+import '../intake/intake_issue.dart';
+import '../intake/layers.dart';
 import 'composition.dart';
 import 'reading_notation.dart';
 
@@ -98,11 +100,25 @@ final class IsnStudyEngine implements StudyEngine {
   @override
   Future<DraftCheck> validate(ModelRevision base, Draft draft) async {
     final serial = ++_checkSerial;
-    final composition = Composition.model(
-      base,
-      source: draft.source,
-      document: draftDocument(base.study, draft.generation),
-    );
+    void current() {
+      if (serial != _checkSerial) {
+        throw StudySuperseded('check of draft ${draft.generation}');
+      }
+    }
+
+    final Composition composition;
+    try {
+      composition = await _modelComposition(
+        _checks,
+        base,
+        source: draft.source,
+        document: draftDocument(base.study, draft.generation),
+      );
+    } on _Dropped {
+      current();
+      rethrow;
+    }
+    current();
     final answer = await _ask(
       _checks,
       _Kind.read,
@@ -111,7 +127,8 @@ final class IsnStudyEngine implements StudyEngine {
     if (answer is Dropped || serial != _checkSerial) {
       throw StudySuperseded('check of draft ${draft.generation}');
     }
-    final diagnostics = _Diagnostics(composition);
+    final diagnostics = _Diagnostics(composition)
+      ..addEngine(composition.clashes);
     final json = _decode(answer, 'isn_json', diagnostics, 'the draft');
     final shown = _shown;
     if (json != null &&
@@ -141,7 +158,12 @@ final class IsnStudyEngine implements StudyEngine {
     TrailContext context,
     List<String> names,
   ) async {
-    final text = Composition.context(context).text;
+    final String text;
+    try {
+      text = (await _contextComposition(_checks, context)).text;
+    } on _Dropped {
+      return;
+    }
     final at = context.coordinate.key;
     for (final (kind, request) in [
       (_Kind.scene, _readRequest(text, context.view.query, at)),
@@ -157,8 +179,25 @@ final class IsnStudyEngine implements StudyEngine {
     final serial = ++_readSerial;
     _shown = request.context;
     final (:model, :view, :coordinate) = request.context;
-    final composition = Composition.context(request.context);
-    final diagnostics = _Diagnostics(composition);
+    void current() {
+      if (serial != _readSerial) {
+        throw StudySuperseded('read ${request.ticket}');
+      }
+    }
+
+    final Composition composition;
+    final Composition modelComposition;
+    try {
+      composition = await _contextComposition(_reads, request.context);
+      current();
+      modelComposition = await _modelComposition(_reads, model);
+    } on _Dropped {
+      current();
+      rethrow;
+    }
+    current();
+    final diagnostics = _Diagnostics(composition)
+      ..addEngine(composition.clashes);
 
     Future<_Json?> ask(
       _Kind kind,
@@ -177,7 +216,6 @@ final class IsnStudyEngine implements StudyEngine {
     // The streams to read are the model's own, so the outline is the model's: the same request a
     // check of the same source makes. Its diagnostics come again with every reading, for the
     // whole program, so only a failure to answer is kept from it.
-    final modelComposition = Composition.model(model);
     final outlined = _Diagnostics(modelComposition);
     final outlineJson = await ask(
       _Kind.read,
@@ -212,6 +250,81 @@ final class IsnStudyEngine implements StudyEngine {
       diagnostics: diagnostics.list,
     );
   }
+
+  final _programs = <String, LayeredProgram>{};
+
+  /// The model's program as the intake layers it, when it has imports to layer its source over.
+  /// Without imports, or when the core cannot outline a layer, it is `null` and the documents
+  /// are joined as they are, for the core to diagnose.
+  Future<LayeredProgram?> _program(
+    IsnCore line,
+    ModelRevision model, {
+    String? source,
+    String? document,
+  }) async {
+    final parts = Composition.programLayers(
+      model,
+      source: source,
+      document: document,
+    );
+    if (parts.length == 1) return null;
+    final key = jsonEncode([
+      for (final part in parts) [part.document, part.text],
+    ]);
+    if (_programs.remove(key) case final program?) {
+      return _programs[key] = program;
+    }
+    final LayeredProgram program;
+    try {
+      program = await LayeredProgram.compose(
+        (request) async => switch (await _ask(line, _Kind.read, request)) {
+          Responded(:final json) => json,
+          Dropped() => throw const _Dropped(),
+          Failed(:final message) => throw IntakeIssue(
+            IntakeProblem.unreadable,
+            message,
+          ),
+          Unreadable(:final reason) => throw IntakeIssue(
+            IntakeProblem.unreadable,
+            reason,
+          ),
+        },
+        [
+          for (final part in parts)
+            (document: part.document, source: part.text),
+        ],
+      );
+    } on IntakeIssue {
+      return null;
+    }
+    if (_programs.length >= 16) _programs.remove(_programs.keys.first);
+    return _programs[key] = program;
+  }
+
+  Future<Composition> _modelComposition(
+    IsnCore line,
+    ModelRevision model, {
+    String? source,
+    String? document,
+  }) async =>
+      switch (await _program(line, model, source: source, document: document)) {
+        final program? => Composition.layered(
+          program,
+          Composition.inputParts(model),
+        ),
+        null => Composition.model(model, source: source, document: document),
+      };
+
+  Future<Composition> _contextComposition(
+    IsnCore line,
+    TrailContext context,
+  ) async => switch (await _program(line, context.model)) {
+    final program? => Composition.layered(
+      program,
+      Composition.contextParts(context),
+    ),
+    null => Composition.context(context),
+  };
 
   String _outlineRequest(String text) =>
       jsonEncode({'source': text, 'outline': true});
@@ -313,6 +426,11 @@ Set<SourceRange> _changed(ModelRevision base, String draft) {
 
 bool _isLowSurrogate(String text, int index) =>
     (text.codeUnitAt(index) & 0xFC00) == 0xDC00;
+
+/// A request the core dropped for a newer one on the same line.
+final class _Dropped implements Exception {
+  const _Dropped();
+}
 
 /// The two kinds of request the core answers: a reading or an outline, and a VISN scene.
 enum _Kind { read, scene }

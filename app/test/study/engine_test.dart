@@ -263,6 +263,48 @@ void main() {
     expect(engine.requests, sent + 1);
   });
 
+  test(
+    'an imported library is layered under the model, not defined twice',
+    () async {
+      const library = (
+        source: PinnedRepositoryFile('isn', 'lib', 'falls.isn', 'abc123'),
+        destination: ImportDestination.library,
+        content: 'height() {\n    [0ₜ ⇒ 10ₜ] : 1,\n}\n',
+      );
+      final model = (
+        study: 's',
+        id: 1,
+        source: _ball,
+        inputs: const <String, String>{},
+        imports: const [library],
+      );
+      final documents = {
+        modelDocument(model): _ball,
+        importDocument(library): library.content,
+      };
+
+      final early = await engine.read(_request(1, model));
+      expect(early.readings['height']!.display, '8');
+      expect(
+        _text(early.readings['height']!.from!, documents),
+        '[0ₜ ⇒ 5ₜ] : 10 - t',
+      );
+      final late = await engine.read(_request(2, model, at: '7'));
+      expect(late.readings['height']!.display, '1');
+      expect(late.readings['height']!.from!.document, importDocument(library));
+      expect(late.marks.single.positions, {'x': 7.0, 'y': 1.0});
+
+      final check = await engine.validate(model, (
+        base: 1,
+        generation: 2,
+        source: _ball,
+        diagnostics: const [],
+      ));
+      expect(check.diagnostics.map((d) => d.code), ['layer-overridden']);
+      expect(check.diagnostics.single.range!.document, importDocument(library));
+    },
+  );
+
   test('the budget ends a read as unfinished, not as a value', () async {
     engine.budget = 100;
     const source = 'count() {\n    [0ₜ ⇒] : count(t - 1ₜ) + 1,\n}\n';

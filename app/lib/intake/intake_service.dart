@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../contracts/workbench.dart';
+import 'bindings.dart';
 import 'content_id.dart';
 import 'github.dart';
 import 'intake_issue.dart';
@@ -272,6 +273,51 @@ final class CoreIntakeService implements IntakeService {
       proposedSource: proposed,
       before: before,
       after: next,
+    );
+  }
+
+  /// The Orbit binding offer (§73 Q1) for what [context] displays, or `null` when there is none.
+  ///
+  /// Only Orbit's free inputs that the view's source uses and that nothing binds are offered:
+  /// not the view itself, not any program layer, not the model's inputs. Members are [members]
+  /// when the user chose them, else every input-free stream of the study's own source. [seen]
+  /// is what has been read so far; only frames of the displayed revision count.
+  Future<OrbitOffer?> offerOrbit(
+    TrailContext context, {
+    Iterable<ReadFrame> seen = const [],
+    List<String>? members,
+  }) async {
+    final model = context.model;
+    final view = context.view;
+    final used = {
+      for (final name in [orbitRadius, orbitTurn])
+        if (RegExp('(?<![\\w])$name(?![\\w])', unicode: true).hasMatch(view.source))
+          name,
+    };
+    if (used.isEmpty) return null;
+    final document = studyDocument(model);
+    final bound = <String>{...model.inputs.keys};
+    for (final layer in [
+      ...modelLayers(model, document: document),
+      (document: 'view:${view.id}', source: view.source),
+    ]) {
+      final outline = await outlineOf(respond, layer.document, layer.source);
+      bound.addAll(outline.streams.map((s) => s.name));
+    }
+    final unbound = used.difference(bound);
+    if (unbound.isEmpty) return null;
+    final own = await outlineOf(respond, document, model.source);
+    return offerOrbitBindings(
+      respond: respond,
+      context: context,
+      document: document,
+      unbound: unbound,
+      members: members ??
+          [
+            for (final s in own.streams)
+              if (s.params.isEmpty) s.name,
+          ],
+      seen: seen,
     );
   }
 

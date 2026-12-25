@@ -1,4 +1,7 @@
 {
+  "format": "isn-theme",
+  "version": 1,
+  "scheme": "dark",
   "global": {
     "name": "B · Editorial orbit · Dark",
     "surface": {
@@ -9,7 +12,7 @@
     "ink": {
       "1": "#E8E4DC",
       "2": "#B2ADA4",
-      "3": "#77736C",
+      "3": "#8A857D",
       "4": "#45423E",
       "5": "#272624"
     },
@@ -21,9 +24,13 @@
     },
     "meaning": {
       "gap": "#E2592F",
+      "gapInk": "#E2592F",
       "error": "#E2592F",
       "warning": "#E2592FB3",
-      "hint": "@ink.3"
+      "hint": "@ink.3",
+      "current": "#7B93FF",
+      "currentWash": "#1A2242",
+      "currentInk": "#7B93FF"
     },
     "glass": {
       "amount": 0.0,
@@ -31,7 +38,8 @@
     },
     "radius": {
       "card": 2.0,
-      "node": 4.0
+      "node": 4.0,
+      "control": 2.0
     },
     "font": {
       "ui": "Newsreader",
@@ -64,8 +72,8 @@
       "key": "@ink.2",
       "number": "@ink.1",
       "punct": "@ink.3",
-      "gutter": "@ink.4",
-      "dim": "@ink.4",
+      "gutter": "@ink.3",
+      "dim": "@ink.3",
       "lit": "@ink.1",
       "rewrite": "@ink.1",
       "size": 12.5,
@@ -76,7 +84,7 @@
       "line": "@ink.4",
       "node": "@ink.2",
       "nodeLit": "@ink.1",
-      "nodeDim": "@ink.4",
+      "nodeDim": "@ink.3",
       "ring": "@ink.1",
       "label": "@ink.2",
       "number": "@ink.3",
@@ -99,42 +107,149 @@
       "leader": "@ink.3",
       "scrim": 0.0,
       "glass": "@glass.amount"
+    },
+    "scrubber": {
+      "track": "@ink.2",
+      "trackRest": "@ink.2",
+      "thumb": "@ink.1",
+      "focus": "@ink.1"
+    },
+    "chrome": {
+      "surface": "@surface.sunk",
+      "panel": "@surface.ground",
+      "edge": "@ink.4",
+      "hover": "@ink.1/0.05",
+      "selected": "@ink.1/0.06",
+      "text": "@ink.1",
+      "label": "@ink.2",
+      "description": "@ink.3",
+      "control": "@surface.raised",
+      "controlEdge": "@ink.3",
+      "controlFill": "@ink.1/0.14",
+      "focus": "@ink.1",
+      "modified": "@ink.1",
+      "density": 1.0
     }
+  },
+  "site": {
+    "font": {
+      "ui": "Instrument Sans",
+      "display": "Instrument Sans Display",
+      "caption": "Instrument Sans"
+    },
+    "link": "@ink.1",
+    "linkUnderline": "@ink.3",
+    "linkHover": "@ink.2",
+    "codeGround": "@surface.sunk",
+    "codeInk": "@ink.1",
+    "selection": "@ink.1/0.14",
+    "focus": "@ink.1"
   },
   "motion": {
     "glide": {
       "type": "spring",
       "mass": 1.0,
       "stiffness": 170.0,
-      "damping": 22.0
+      "damping": 22.0,
+      "reduced": {
+        "mode": "instant"
+      }
     },
     "valueMorph": {
       "duration": 180,
-      "curve": "easeOutCubic"
+      "curve": [
+        0.33,
+        1,
+        0.68,
+        1
+      ],
+      "reduced": {
+        "mode": "instant"
+      }
     },
     "trailReturn": {
       "duration": 800,
-      "curve": "easeInOutCubic"
+      "curve": [
+        0.65,
+        0,
+        0.35,
+        1
+      ],
+      "reduced": {
+        "mode": "crossfade",
+        "duration": 160
+      }
     },
     "rewrite": {
       "duration": 700,
-      "curve": "easeInOutCubic"
+      "curve": [
+        0.65,
+        0,
+        0.35,
+        1
+      ],
+      "reduced": {
+        "mode": "crossfade",
+        "duration": 160
+      }
     },
     "branchGrow": {
       "duration": 1000,
-      "curve": "easeOutCubic"
+      "curve": "easeOutCubic",
+      "reduced": {
+        "mode": "crossfade",
+        "duration": 160
+      }
     },
     "downstream": {
       "duration": 1300,
-      "curve": "easeInOutCubic"
+      "curve": "easeInOutCubic",
+      "reduced": {
+        "mode": "crossfade",
+        "duration": 160
+      }
     },
     "menuUnfold": {
       "duration": 320,
-      "curve": "easeOutCubic"
+      "curve": [
+        0.33,
+        1,
+        0.68,
+        1
+      ],
+      "reduced": {
+        "mode": "crossfade",
+        "duration": 120
+      }
     },
     "hitPulse": {
       "duration": 400,
-      "curve": "exponentialDecay"
+      "curve": "exponentialDecay",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "panelSwap": {
+      "duration": 260,
+      "curve": "easeOutCubic",
+      "reduced": {
+        "mode": "crossfade",
+        "duration": 120
+      }
+    },
+    "disclose": {
+      "duration": 220,
+      "curve": "easeOutCubic",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "hover": {
+      "duration": 120,
+      "curve": "easeOut",
+      "reduced": {
+        "mode": "instant"
+      }
     },
     "reduced": {
       "mode": "crossfade",

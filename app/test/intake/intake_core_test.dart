@@ -397,5 +397,52 @@ void main() {
         isNull,
       );
     });
+
+    test('the service offers only the names the Orbit view uses and nothing binds', () async {
+      const orbit =
+          'orbit(f) {\n    [⇒] : { mark: dot, x: (r + f(t))·cos(turn·t), '
+          'y: (r + f(t))·sin(turn·t) },\n}\n';
+      final service = CoreIntakeService(
+        respond: respond,
+        engine: LayeredTestEngine(respond),
+        repositories: RepositoryResolver(
+          fetch: (url, {headers = const {}}) async => (status: 404, body: ''),
+          cache: MemoryImportCache(),
+        ),
+      );
+      TrailContext withOrbit(String study, {Map<String, String> inputs = const {}}) {
+        final base = contextOf(study);
+        return (
+          model: (
+            study: base.model.study,
+            id: base.model.id,
+            source: study,
+            inputs: inputs,
+            imports: const [],
+          ),
+          view: (
+            id: 'orbit',
+            label: 'View: ◠ Orbit',
+            source: orbit,
+            query: 'orbit(height)',
+            origin: null,
+            acceptedBindings: null,
+          ),
+          coordinate: base.coordinate,
+        );
+      }
+
+      final offer = await service.offerOrbit(withOrbit(source));
+      expect(offer!.view, 'orbit');
+      expect(offer.bindings.map((b) => b.name), ['turn']);
+      expect(double.parse(offer.bindings.single.expression), 2 * math.pi / 5);
+
+      expect(await service.offerOrbit(withOrbit('${source}turn: 1\n')), isNull);
+      expect(
+        await service.offerOrbit(withOrbit(source, inputs: {'turn': '1'})),
+        isNull,
+      );
+      expect(await service.offerOrbit(contextOf(source)), isNull);
+    });
   });
 }

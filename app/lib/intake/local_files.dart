@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart';
+
 import 'local_files_none.dart'
     if (dart.library.js_interop) 'local_files_web.dart'
     if (dart.library.io) 'local_files_io.dart'
@@ -36,9 +38,21 @@ abstract interface class LocalFiles {
 
   /// Starts delivering drops. [dragging] reports while files are held over the window. Returns a
   /// function that stops listening.
+  ///
+  /// Platforms whose drops arrive through a widget (desktop) do it in [dropTarget] instead, and
+  /// this returns a function that does nothing; the region uses both.
   void Function() listenForDrops({
     required void Function(bool over) dragging,
-    required void Function(List<PickedFile> files, List<String> problems) dropped,
+    required void Function(List<PickedFile> files, List<String> problems)
+    dropped,
+  });
+
+  /// [child], wrapped to receive drops where the platform needs a widget for them.
+  Widget dropTarget({
+    required Widget child,
+    required void Function(bool over) dragging,
+    required void Function(List<PickedFile> files, List<String> problems)
+    dropped,
   });
 }
 
@@ -57,9 +71,5 @@ ProjectFolder projectOf(
       .where((f) => f.path == manifestFileName)
       .map((f) => parseManifest(f.path, f.content))
       .firstOrNull;
-  return (
-    name: name,
-    studies: List.unmodifiable(studies),
-    manifest: manifest,
-  );
+  return (name: name, studies: List.unmodifiable(studies), manifest: manifest);
 }

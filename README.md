@@ -2,130 +2,9 @@
 **Date:** 26 December 2026
 
 # ISN workbench
+The ISN workbench is meant to be a live surface over [ISN](https://github.com/umayl/isn) programs: readings drawn as views written in [VISN](https://github.com/umayl/visn), a trail of every choice made in a session that can be walked back, and edits made on a drawing written back into the notation as text. It is to add no meaning of its own: everything it shows will be a reading by the ISN core, so it is being built from the core outwards, one piece at a time, along [ROADMAP IV](https://github.com/umayl/isn/blob/main/ROADMAP.md#iv-workbench). Its planned home is isn-lang.org/workbench.
 
-The workbench is a surface for studying ISN programs: edit the text, scrub along the axis to watch readings change, see which line supplied each value, and step through the trail of choices that led to the current moment. It draws everything as a VISN view, which is itself an ISN stream, so the reader remains the authority on what is shown. The workbench adds no meaning: its trail, editor, inspector and canvas are conduits for readings and choices. It is built from the [ISN core](https://github.com/umayl/isn) and [VISN](https://github.com/umayl/visn) outward, one piece at a time, along [ROADMAP IV](https://github.com/umayl/isn/blob/main/ROADMAP.md#iv-workbench). Its planned home is [isn-lang.org/workbench](https://isn-lang.org/workbench).
-
-The Flutter app is live in Chrome: open the bundled falling-ball study, edit its notation, scrub its time axis with a slider, switch views, and step backward and forward through your session's trail of choices. The app composes the study engine, editor, trail, intake service and canvas into one shell. Each surface is a package, communicating through a stable contract.
-
-## What the user does
-
-**Editor.** Write ISN notation. The editor shows the program in both ASCII and Unicode, with diagnostics from `isn check` underlined at their source. Quick fixes rename, merge, delete or add lines. Undo and Redo work per-keystroke. The editor is live: each pause triggers a `isn json` read, and the reading appears instantly on the canvas.
-
-**Timeline.** Scrub *t* from 0 to 3 seconds (or the study's range) by dragging a slider, using arrow keys (0.01 s), page up/down (0.3 s), or Home/End. The timeline shows the axis as a bar, with scopes rendered by the same rules ISN uses to settle precedence: width for spans, marks for points, hatching for gaps. The scrubber shows the current coordinate and plays at the study's natural rate, or steps by 0.01 s when motion is reduced.
-
-**Inspector.** Click a value on the canvas to see the line that won it. The winning line is highlighted in the editor and linked to the entry that wrote it. Hover over a line to see which keys on the canvas come from it.
-
-**Free inputs.** The program's free names—`gap`, `r`, `turn`, `mint`, `red`—are listed with their current readings. Click to edit, or leave as symbols. Bindings live in the trail, so changing one starts a new branch.
-
-**Canvas.** Watch the VISN view redraw at every coordinate. With the canvas focused, Space plays or pauses, `+` and `−` zoom, and right-click opens the view menu. The view menu shows Lanes and Orbit; click **Use for this study** to commit the view choice to the trail. Views come from the program or from copies stored in the session.
-
-**Trail.** A tree of every choice: edits, view switches, solver applications, and coordinate jumps. Click to visit any node and see what the program and reading were at that moment. Undo reverts to a node and appends a reverting edit to the trail, keeping both branches. The trail persists to the browser's local storage and can be exported.
-
-**Settings.** The workbench comes in light and dark themes. Settings control layout (compact or wide), motion (play smoothly or step), font size and keyboard bindings. The theme is a bundle of colours and tokens that the program's view does not control.
-
-## Architecture
-
-The workbench is [Flutter](https://flutter.dev) on the web, connecting to the ISN and VISN cores through a bridge. The bridge is Rust code that compiles to WebAssembly (`wasm32-unknown-unknown`). One web worker runs the core; Flutter on the main thread calls it without generated glue, using `dart:js_interop`. On the desktop, the bridge is a native library compiled to the target OS, called through `dart:ffi`.
-
-The app talks to the bridge through one stable interface, `IsnCore`, defined in [packages/isn_core](packages/isn_core/lib/isn_core.dart). The same interface works on desktop and web; the transport changes, but the boundary does not. The bridge reads a request and writes a response as JSON, following the contracts in [docs/json.md](https://github.com/umayl/isn/blob/main/docs/json.md) (ISN) and [docs/scene.md](https://github.com/umayl/visn/blob/main/docs/scene.md) (VISN). Every read runs on the helper isolate (desktop) or worker (web), so the UI stays responsive.
-
-| Layer | Holds | Language |
-| --- | --- | --- |
-| Shell, canvas, editor, trail, intake, preferences | The app's surfaces, the session state machine, and the routing between them. | Flutter/Dart |
-| Integration | The contract: `WorkbenchSession`, each surface's public API, and shared types like `ReadFrame`. | Dart |
-| Study engine | Model source, model revisions, reads, and the VISN frame. Maps ISN diagnostics to editor ranges. | Dart |
-| Core bridge | ISN readings and VISN scenes over a C ABI, to WebAssembly or native. | Rust |
-
-Each surface owns its package, its test directory, and its interface to integration. See [app/WORKBENCH-CONTRACT.md](app/WORKBENCH-CONTRACT.md) for the full contract.
-
-## Building and running
-
-You need Flutter 3.47.8 or later, stable Rust with the `wasm32-unknown-unknown` target, and Chrome.
-
-**Build the bridge for the web:**
-
-```sh
-cd packages/isn_core
-dart run tool/build_bridge.dart web
-# Output: build/isn_bridge.wasm
-cp build/isn_bridge.wasm ../app/web/
-cd ../app
-flutter pub get
-```
-
-**Run in Chrome:**
-
-```sh
-flutter run -d chrome --no-web-resources-cdn
-```
-
-**Build for deployment:**
-
-```sh
-flutter build web --no-web-resources-cdn --base-href /workbench/
-# Output: build/web/
-# Serve with the module at /workbench/isn_bridge.wasm next to index.html
-```
-
-**Build the bridge for the desktop:**
-
-```sh
-cd packages/isn_core
-dart run tool/build_bridge.dart native
-# Output: build/isn_bridge.dll (Windows), libisn_bridge.so (Linux), libisn_bridge.dylib (macOS)
-cd ../app
-flutter run
-```
-
-## Testing
-
-Run the Dart analyzer and all tests:
-
-```sh
-dart analyze --fatal-infos
-dart run tool/build_bridge.dart native
-dart test -p vm
-```
-
-Run the web tests (needs a web server on port 8483 and Chrome listening on port 9340):
-
-```sh
-dart run tool/build_bridge.dart web
-dart run tool/serve_web.dart
-# In another terminal:
-node test/contracts/browser_journey.mjs
-# Or with extra checks:
-node test/contracts/browser_journey.mjs --site --viewports
-```
-
-The browser journey test exercises the live editor, Undo and Redo, trail return and branching, view switching, and import of Orbit bindings. It checks that the scrubber fits without scrolling at four viewport sizes.
-
-## What is merged on main
-
-The app opens a bundled **falling ball** study: a stream with velocity, gravity and impact. It reads from the ISN core, draws the VISN Orbit view, and scrubs the axis.
-
-**Merged:**
-- Editor: live notation editing with diagnostics and quick fixes; Undo/Redo per keystroke.
-- Timeline: scrubber with keyboard and mouse control; reduced-motion support.
-- Trail: graph of choices with visit, branch and return; local storage persistence.
-- Intake: preview and import of libraries, data, themes and Orbit binding offers without modifying live state.
-- Settings: layout, motion and motion-reduction preferences; light and dark themes; keyboard bindings.
-- Canvas: draws the VISN Orbit view; on-canvas diagnostics and value inspection by clicking.
-- Study engine: incremental reads through the core; memoised readings; model revisions and provenance.
-- Playback: plays the axis at the study's natural rate, or steps on reduced-motion displays.
-
-**Planned:**
-- Views: Lanes view, and user-authored views from the program.
-- Solver integration: apply ISN solvers and step through their solutions.
-- Editing through the canvas: drag a mark and flow edits back to the notation.
-
-## Conclusion
-
-The workbench is a surface for the ISN core and VISN views. Because views are ordinary ISN, the same program can be edited, stepped, reasoned over and drawn in multiple ways without leaving the workbench. Everything visible comes from a reading and a line of source, so a user can click to find where a value came from.
-
-## Acknowledgements
-
-The design of a trail as a persistent append with return, without truncation, comes from time-travel debugging in Elm and Debugger. The contract between packages follows the pattern of a renderer's independence from geometry and physics engines. The idea of views as ISN streams came from reactive systems and temporal reactive programming.
+The Flutter app runs in Chrome and opens a bundled falling-ball study. A Web Worker reads the study and its VISN view to draw the trajectory, the current reading and an authored gap. The shell on `main` mounts a source pane, the canvas, a scrubber and the trail; more surfaces are merged as code and not yet mounted, listed in [I](#i-what-exists). See [app/README.md](app/README.md) to run it and [the package contract](app/WORKBENCH-CONTRACT.md) for integration details.
 
 ## Contents
 
@@ -145,20 +24,40 @@ packages/isn_core/         Dart: the same behind one interface, on the desktop a
 .github/workflows/ci.yml   the Rust and Dart tests, on Linux, Windows and macOS
 ```
 
-The Flutter app is built from packages in `app/lib/`, each handling one surface of the workbench:
+The app's code sits in `app/lib/`, one directory per surface. `app/lib/main.dart` and `app/lib/shell/` decide what is mounted.
 
-| Package | Holds |
+| Directory | Holds |
 | --- | --- |
-| `study/` | The study engine: reads from ISN and VISN, maps diagnostics and readings, and holds the model at the scrubbed coordinate. |
-| `editor/` | The source editor: renders the ISN text, emits edits with source ranges for validation and reading, and displays diagnostics and quick fixes. |
-| `trail/` | The session trail: a graph of every choice made, with a store that persists appends atomically, and a UI that walks back and forth. |
-| `intake/` | Intake service: previews views, libraries, themes and data before import, and resolves remote sources without modifying live state. |
-| `shell/` | The main shell: composes one `WorkbenchSession`, routes commands from each package, owns the viewport and canvas layout. |
-| `preferences/` | Preferences store: holds user settings, theme tokens, and keyboard shortcuts. |
-| `canvas/` | The drawing canvas: renders VISN scenes from the study engine without knowing ISN or VISN. |
-| `contracts/` | Integration seams: shared types and the boundary between packages. |
+| `shell/` | The screen, the session controller behind the `WorkbenchSession` interface, and the bundled and site studies. |
+| `contracts/` | `workbench.dart`: the shared types and the interfaces between surfaces. |
+| `study/` | The study engine over `isn_core`, and the playback rate. |
+| `canvas/` | The falling-ball study and the Orbit instrument that draws its scene. |
+| `trail/` | The trail graph, its store in local storage, and the trail view. |
+| `editor/` | The notation editor: lexer, symbol spelling, hints and quick fixes. Not mounted. |
+| `views/` | The view registry, view menu, thumbnails, playback bar and view editor. Not mounted. |
+| `intake/` | Previews of views, libraries, themes and data before import. Not mounted. |
+| `preferences/` | The preferences store, keymap, themes and the Settings window. The window is not mounted. |
 
-Each package owns its test directory and publishes a stable interface. See [app/WORKBENCH-CONTRACT.md](app/WORKBENCH-CONTRACT.md) for the full seam between packages.
+**Mounted on `main`:**
+
+* **Source pane.** A text field over the draft. Errors from the core are underlined; until a broken draft reads, the last valid revision stays on the canvas. **Undo model edit** appends a reversing edit.
+* **Scrubber.** *t* from 0 to 3 s: arrows by 0.01 s, Page Up/Down by 0.3 s, Home/End to the ends.
+* **Trail.** One line, a fork marked `? n/m`. ?/? step, Home/End go to the ends, ?/? switch branch at a fork, Esc goes back to the current step. Enter or **Return here** returns without erasing later choices. Kept per study in the browser's local storage.
+* **Theme.** Dark. The site and the workbench take their tokens from one source, `app/assets/theme/`, exported by `app/tool/export_theme_tokens.dart`.
+
+**In progress**, merged as code but not mounted, or landing from a `wb-*` branch:
+
+* **Editor.** A typed `=>` becomes `?`, `*` becomes `?`, and `x_t` becomes `x?`; text under a hint fades instead of being underlined.
+* **Playback** for the active view, Space to play or pause, stepping 0.01 s under reduced motion.
+* **Draw this differently**: the view menu with live thumbnails, and **Lanes** beside Orbit.
+* **Edit this view**: the view's VISN source beside a live drawing.
+* **Settings window**: a Keyboard page with shortcut recording, conflicts and keymap files; Theme, Type and Motion pages with theme import, export and token editing.
+* **Intake**: previews of views, libraries, themes and data before import.
+
+**Planned:**
+
+* Quick fixes for hints, once the core reports them.
+* The rest of ROADMAP IV: the inspector from each key to its winning line, the panel of free inputs, scopes as bars on the axis, and edits on the canvas written back into the source.
 
 ### I.A. The bridge: `native/isn_bridge`
 

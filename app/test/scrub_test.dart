@@ -9,6 +9,8 @@ import 'package:isn_workbench/canvas/falling_ball.dart';
 import 'package:isn_workbench/main.dart';
 import 'package:isn_workbench/study.dart';
 import 'package:isn_workbench/study/reading_notation.dart';
+import 'package:isn_workbench/trail/storage/trail_storage.dart';
+import 'package:isn_workbench/trail/trail_store.dart';
 
 String _nativeModule() {
   final library = Platform.isWindows
@@ -78,7 +80,12 @@ void main() {
       final completed = find.text('2.25', findRichText: true);
 
       await tester.runAsync(
-        () => tester.pumpWidget(WorkbenchApp(module: _nativeModule())),
+        () => tester.pumpWidget(
+          WorkbenchApp(
+            module: _nativeModule(),
+            trail: PersistentTrailStore(MemoryTrailStorage()),
+          ),
+        ),
       );
       await _pumpUntil(tester, () => slider.evaluate().isNotEmpty);
       expect(completed, findsOneWidget);

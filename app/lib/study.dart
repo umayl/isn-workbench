@@ -5,6 +5,19 @@ import 'package:isn_core/isn_core.dart';
 
 import 'study/reading_notation.dart';
 
+export 'study/composition.dart'
+    show
+        Composition,
+        CompositionPart,
+        bindingDocument,
+        draftDocument,
+        importDocument,
+        inputDocument,
+        modelDocument,
+        viewDocument;
+export 'study/engine.dart';
+export 'study/reading_notation.dart';
+
 // This study's declared domain and bounds; see app/README.md.
 const studyAsset = 'assets/studies/falling-ball.isn';
 const firstTime = 0;

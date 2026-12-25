@@ -1,0 +1,448 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:isn_workbench/contracts/workbench.dart';
+import 'package:isn_workbench/intake/bindings.dart';
+import 'package:isn_workbench/intake/content_id.dart';
+import 'package:isn_workbench/intake/fetch.dart';
+import 'package:isn_workbench/intake/github.dart';
+import 'package:isn_workbench/intake/intake_issue.dart';
+import 'package:isn_workbench/intake/intake_service.dart';
+import 'package:isn_workbench/intake/layers.dart';
+import 'package:isn_workbench/intake/manifest.dart';
+
+import 'support.dart';
+
+const _sha = '0123456789abcdef0123456789abcdef01234567';
+const _newer = 'fedcba9876543210fedcba9876543210fedcba98';
+
+const _solvers = '''
+euler(f, y, h, aₜ) {
+    [aₜ ⇒ aₜ + hₜ] : y + f(yₜ)·(t - a),
+    [aₜ + hₜ ⇒] : euler(f, y + f(yₜ)·h, h, aₜ + hₜ),
+}
+''';
+
+const _midpoint = '''
+midpoint(f, y, h, aₜ) {
+    [aₜ ⇒ aₜ + hₜ] : y + f((y + f(yₜ)·(t - a)/2)ₜ)·(t - a),
+    [aₜ + hₜ ⇒] : midpoint(f, y + f((y + f(yₜ)·h/2)ₜ)·h, h, aₜ + hₜ),
+}
+''';
+
+const _study = '''
+decay() {
+    [⇒] : -t/2,
+}
+
+level: euler(decay, 1, 1/4, 0ₜ)
+''';
+
+Matcher _issue(IntakeProblem problem) =>
+    isA<IntakeIssue>().having((i) => i.problem, 'problem', problem);
+
+Future<String> _read(CoreRespond respond, String source, String query, String at) async {
+  final json = jsonDecode(
+    await respond(jsonEncode({'source': source, 'query': query, 'at': at})),
+  ) as Map<String, dynamic>;
+  return json['display'] as String? ?? '${json['reading']}';
+}
+
+void main() {
+  late CoreRespond respond;
+  setUp(() async => respond = respondThrough(await openNativeCore()));
+
+  group('layers', () {
+    test('a later layer wins only where it covers, and the clash is warned', () async {
+      const library = 'height() {\n    [0ₜ ⇒ 5ₜ] : 10 - t,\n}\nr: 10\n';
+      const project = 'height() {\n    [2ₜ ⇒ 3ₜ] : 0,\n}\n';
+      final program = await LayeredProgram.compose(respond, [
+        (document: 'o/lib/h.isn@$_sha', source: library),
+        (document: 'study:1', source: project),
+      ]);
+      expect(await _read(respond, program.source, 'height', '1'), '9');
+      expect(await _read(respond, program.source, 'height', '5/2'), '0');
+      expect(await _read(respond, program.source, 'height', '4'), '6');
+      expect(await _read(respond, program.source, 'r', '0'), '10');
+
+      final diagnostics = await program.check(respond);
+      final clash = diagnostics.single;
+      expect(clash.code, 'layer-overridden');
+      expect(clash.severity, DiagnosticSeverity.warning);
+      expect(clash.range, (document: 'o/lib/h.isn@$_sha', start: 0, end: 6));
+      expect(clash.message, contains('study:1'));
+    });
+
+    test('shorthand entries layer too, and errors point into their own document', () async {
+      final program = await LayeredProgram.compose(respond, [
+        (document: 'lib', source: 'gain: 2\n'),
+        (document: 'study', source: 'gain() {\n    [1ₜ ⇒ 2ₜ] : 3,\n}\nbad: 1 +\n'),
+      ]);
+      expect(await _read(respond, program.source, 'gain', '0'), '2');
+      expect(await _read(respond, program.source, 'gain', '3/2'), '3');
+      final syntax = (await program.check(respond))
+          .firstWhere((d) => d.severity == DiagnosticSeverity.error);
+      expect(syntax.range?.document, 'study');
+      expect(syntax.range!.start, greaterThanOrEqualTo('gain() {\n    [1ₜ ⇒ 2ₜ] : 3,\n}\n'.length));
+    });
+
+    test('different inputs stay defined-twice', () async {
+      final program = await LayeredProgram.compose(respond, [
+        (document: 'lib', source: 'f(x) {\n    [⇒] : x,\n}\n'),
+        (document: 'study', source: 'f(x, y) {\n    [⇒] : y,\n}\n'),
+      ]);
+      final codes = (await program.check(respond)).map((d) => d.code);
+      expect(codes, contains('defined-twice'));
+      expect(codes, isNot(contains('layer-overridden')));
+    });
+  });
+
+  group('previewImport', () {
+    late CoreIntakeService service;
+    setUp(() {
+      Future<FetchResponse> fetch(Uri url, {Map<String, String> headers = const {}}) async {
+        if (url.host == 'api.github.com') return (status: 200, body: _newer);
+        return switch (url.path) {
+          '/umayl/lib/$_newer/solvers/euler.isn' => (status: 200, body: _solvers),
+          '/umayl/lib/$_sha/solvers/euler.isn' => (status: 200, body: 'euler: 1\n'),
+          _ => (status: 404, body: ''),
+        };
+      }
+
+      service = CoreIntakeService(
+        respond: respond,
+        engine: LayeredTestEngine(respond),
+        repositories: RepositoryResolver(fetch: fetch, cache: MemoryImportCache()),
+      );
+    });
+
+    test('pins a GitHub library and names destination, content and origin', () async {
+      final study = contextOf(_study);
+      final preview = await service.previewImport((
+        destination: ImportDestination.library,
+        repositoryLink: Uri.parse(
+          'https://github.com/umayl/lib/blob/main/solvers/euler.isn',
+        ),
+        localFile: null,
+        target: null,
+      ), study);
+      expect(preview.base, 1);
+      expect(preview.artifact.destination, ImportDestination.library);
+      expect(preview.artifact.content, _solvers);
+      expect(
+        formatPinned(preview.artifact.source as PinnedRepositoryFile),
+        'umayl/lib/solvers/euler.isn@$_newer',
+      );
+      expect(
+        preview.diagnostics.where((d) => d.severity == DiagnosticSeverity.error),
+        isEmpty,
+      );
+      // The preview changed nothing.
+      expect(study.model.imports, isEmpty);
+
+      final imports = CoreIntakeService.appliedImports(study.model, preview);
+      expect(imports.single.content, _solvers);
+      expect(formatManifest(imports), 'umayl/lib/solvers/euler.isn@$_newer\n');
+    });
+
+    test('an update replaces the same path in its layer position', () async {
+      final old = (
+        source: PinnedRepositoryFile('umayl', 'lib', 'solvers/euler.isn', _sha),
+        destination: ImportDestination.library,
+        content: 'euler: 1\n',
+      );
+      final local = (
+        source: LocalImportFile('mine.isn', contentIdOf('k: 1\n')),
+        destination: ImportDestination.library,
+        content: 'k: 1\n',
+      );
+      final study = contextOf(_study, imports: [old, local]);
+      final preview = await service.previewImport((
+        destination: ImportDestination.library,
+        repositoryLink: Uri.parse('umayl/lib/solvers/euler.isn@$_newer'),
+        localFile: null,
+        target: null,
+      ), study);
+      expect(preview.diagnostics.map((d) => d.code), contains('import-update'));
+      final imports = CoreIntakeService.appliedImports(study.model, preview);
+      expect((imports[0].source as PinnedRepositoryFile).sha, _newer);
+      expect(imports[1], local);
+    });
+
+    test('a local file keeps an exact read-only copy and clashes are warned', () async {
+      const content = 'decay() {\n    [0ₜ ⇒ 1ₜ] : 0,\n}\n';
+      final preview = await service.previewImport((
+        destination: ImportDestination.data,
+        repositoryLink: null,
+        localFile: (name: 'decay.isn', content: content),
+        target: null,
+      ), contextOf(_study));
+      final source = preview.artifact.source as LocalImportFile;
+      expect(source.name, 'decay.isn');
+      expect(source.contentId, contentIdOf(content));
+      expect(preview.artifact.content, content);
+      final clash = preview.diagnostics.firstWhere((d) => d.code == 'layer-overridden');
+      expect(clash.range?.document, 'decay.isn (${contentIdOf(content)})');
+    });
+
+    test('themes go to preferences and need no base revision', () async {
+      final preview = await service.previewImport((
+        destination: ImportDestination.theme,
+        repositoryLink: null,
+        localFile: (name: 't.json', content: '{"global": {}}'),
+        target: null,
+      ), contextOf(_study));
+      expect(preview.base, isNull);
+      expect(preview.diagnostics.map((d) => d.code), ['theme-contrast-unchecked']);
+    });
+
+    test('a view must define something, and refuses links that are not files', () async {
+      final empty = await service.previewImport((
+        destination: ImportDestination.view,
+        repositoryLink: null,
+        localFile: (name: 'v.isn', content: '\n'),
+        target: null,
+      ), contextOf(_study));
+      expect(empty.diagnostics.map((d) => d.code), containsAll(['import-empty', 'view-empty']));
+      await expectLater(
+        service.previewImport((
+          destination: ImportDestination.view,
+          repositoryLink: Uri.parse('https://example.com/v.isn'),
+          localFile: null,
+          target: null,
+        ), contextOf(_study)),
+        throwsA(_issue(IntakeProblem.invalidLink)),
+      );
+    });
+
+    test('an apply against a newer revision is stale', () async {
+      final preview = await service.previewImport((
+        destination: ImportDestination.library,
+        repositoryLink: null,
+        localFile: (name: 'k.isn', content: 'k: 1\n'),
+        target: null,
+      ), contextOf(_study));
+      expect(
+        () => CoreIntakeService.appliedImports(contextOf(_study, id: 2).model, preview),
+        throwsA(_issue(IntakeProblem.stale)),
+      );
+    });
+
+    test('names still in use block a silent removal', () async {
+      final euler = (
+        source: PinnedRepositoryFile('umayl', 'lib', 'solvers/euler.isn', _newer),
+        destination: ImportDestination.library,
+        content: _solvers,
+      );
+      expect(
+        await service.namesInUse(contextOf(_study, imports: [euler]).model, euler),
+        ['euler'],
+      );
+    });
+
+    test('resolveManifest reads every layer in order', () async {
+      final manifest = parseManifest(
+        manifestFileName,
+        'umayl/lib/solvers/euler.isn@$_newer\n',
+      );
+      final imports = await service.resolveManifest(manifest);
+      expect(imports.single.content, _solvers);
+    });
+  });
+
+  group('previewSolver', () {
+    late CoreIntakeService service;
+    late TrailContext context;
+    late ImportArtifact midpoint;
+    late SourceRange call;
+    setUp(() {
+      service = CoreIntakeService(
+        respond: respond,
+        engine: LayeredTestEngine(respond),
+        repositories: RepositoryResolver(
+          fetch: (url, {headers = const {}}) async => (status: 404, body: ''),
+          cache: MemoryImportCache(),
+        ),
+      );
+      context = contextOf(
+        _study,
+        imports: [
+          (
+            source: PinnedRepositoryFile('umayl', 'lib', 'euler.isn', _sha),
+            destination: ImportDestination.library,
+            content: _solvers,
+          ),
+        ],
+      );
+      midpoint = (
+        source: PinnedRepositoryFile('umayl', 'lib', 'midpoint.isn', _sha),
+        destination: ImportDestination.library,
+        content: _midpoint,
+      );
+      final start = _study.indexOf('euler(');
+      call = (document: 'study:1', start: start, end: _study.indexOf(')\n', start) + 1);
+    });
+
+    test('swaps the solver and reads both at the same coordinate', () async {
+      final preview = await service.previewSolver((
+        context: context,
+        call: call,
+        solver: midpoint,
+        stepWidth: null,
+      ));
+      expect(
+        preview.proposedSource,
+        _study.replaceFirst('euler(decay', 'midpoint(decay'),
+      );
+      expect(preview.before.readings['level']?.display, '2401/4096');
+      expect(preview.after.readings['level']?.display, '163047361/268435456');
+      expect(preview.before.request.context.coordinate, context.coordinate);
+      expect(preview.after.request.context.coordinate, context.coordinate);
+      expect(preview.after.request.context.model.imports.last, midpoint);
+      // The study itself is unchanged until ApplySolver.
+      expect(context.model.source, _study);
+    });
+
+    test('writes a step width only where the user names it', () async {
+      final preview = await service.previewSolver((
+        context: context,
+        call: call,
+        solver: midpoint,
+        stepWidth: 'h = 1/2',
+      ));
+      expect(preview.proposedSource, contains('midpoint(decay, 1, 1/2, 0ₜ)'));
+      await expectLater(
+        service.previewSolver((
+          context: context,
+          call: call,
+          solver: midpoint,
+          stepWidth: '1/2',
+        )),
+        throwsA(_issue(IntakeProblem.missingArgument)),
+      );
+    });
+
+    test('never fills an input the call does not write', () async {
+      const short = 'decay() {\n    [⇒] : -t/2,\n}\nlevel: euler(decay, 1, 0ₜ)\n';
+      final start = short.indexOf('euler(');
+      await expectLater(
+        service.previewSolver((
+          context: contextOf(short, imports: context.model.imports),
+          call: (document: 'study:1', start: start, end: short.length - 1),
+          solver: midpoint,
+          stepWidth: null,
+        )),
+        throwsA(_issue(IntakeProblem.missingArgument)),
+      );
+    });
+  });
+
+  group('Orbit offers (§73 Q1)', () {
+    const source = 'height() {\n    [0ₜ ⇒ 5ₜ] : 10 - t,\n}\n';
+
+    test('offer turn from the scope extent and r from what was seen', () async {
+      final context = contextOf(source, at: '0');
+      final engine = LayeredTestEngine(respond);
+      final seen = [
+        for (final at in ['0', '5/2'])
+          await engine.read((ticket: 1, context: contextOf(source, at: at))),
+      ];
+      final offer = await offerOrbitBindings(
+        respond: respond,
+        context: context,
+        document: 'study:1',
+        unbound: {'r', 'turn'},
+        members: ['height'],
+        seen: seen,
+      );
+      expect(offer, isNotNull);
+      expect(offer!.revision, 1);
+      expect(offer.view, 'none');
+      final turn = offer.bindings.firstWhere((b) => b.name == 'turn');
+      expect(double.parse(turn.expression), 2 * math.pi / 5);
+      expect(turn.rationale, contains('approximate'));
+      expect(turn.evidence.single, (
+        document: 'study:1',
+        start: source.indexOf('['),
+        end: source.indexOf(']') + 1,
+      ));
+      final r = offer.bindings.firstWhere((b) => b.name == 'r');
+      expect(r.expression, '10');
+      expect(r.rationale, contains('not a proven'));
+      expect(offerIsCurrent(offer, context), isTrue);
+      expect(offerIsCurrent(offer, contextOf(source, id: 2)), isFalse);
+      expect(offerInputs(offer), {'turn': '${2 * math.pi / 5}', 'r': '10'});
+    });
+
+    test('offer nothing without a finite extent, and never rebind authored names', () async {
+      expect(
+        await offerOrbitBindings(
+          respond: respond,
+          context: contextOf('height() {\n    [0ₜ ⇒] : 1,\n}\n'),
+          document: 'study:1',
+          unbound: {'turn'},
+          members: ['height'],
+        ),
+        isNull,
+      );
+      expect(
+        await offerOrbitBindings(
+          respond: respond,
+          context: contextOf(source),
+          document: 'study:1',
+          unbound: const {},
+          members: ['height'],
+        ),
+        isNull,
+      );
+    });
+
+    test('the service offers only the names the Orbit view uses and nothing binds', () async {
+      const orbit =
+          'orbit(f) {\n    [⇒] : { mark: dot, x: (r + f(t))·cos(turn·t), '
+          'y: (r + f(t))·sin(turn·t) },\n}\n';
+      final service = CoreIntakeService(
+        respond: respond,
+        engine: LayeredTestEngine(respond),
+        repositories: RepositoryResolver(
+          fetch: (url, {headers = const {}}) async => (status: 404, body: ''),
+          cache: MemoryImportCache(),
+        ),
+      );
+      TrailContext withOrbit(String study, {Map<String, String> inputs = const {}}) {
+        final base = contextOf(study);
+        return (
+          model: (
+            study: base.model.study,
+            id: base.model.id,
+            source: study,
+            inputs: inputs,
+            imports: const [],
+          ),
+          view: (
+            id: 'orbit',
+            label: 'View: ◠ Orbit',
+            source: orbit,
+            query: 'orbit(height)',
+            origin: null,
+            acceptedBindings: null,
+          ),
+          coordinate: base.coordinate,
+        );
+      }
+
+      final offer = await service.offerOrbit(withOrbit(source));
+      expect(offer!.view, 'orbit');
+      expect(offer.bindings.map((b) => b.name), ['turn']);
+      expect(double.parse(offer.bindings.single.expression), 2 * math.pi / 5);
+
+      expect(await service.offerOrbit(withOrbit('${source}turn: 1\n')), isNull);
+      expect(
+        await service.offerOrbit(withOrbit(source, inputs: {'turn': '1'})),
+        isNull,
+      );
+      expect(await service.offerOrbit(contextOf(source)), isNull);
+    });
+  });
+}

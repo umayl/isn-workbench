@@ -43,10 +43,13 @@ shared test separately.
   reading, not a validation failure.
 - Provenance ranges are half-open UTF-16 offsets into a named, immutable
   document with its recorded revision; the runtime converts ISN's byte
-  spans at its boundary. Mark and channel sources are not the same as
-  transitive dependencies. `null` dependencies mean unknown, not “all
-  marks”. Only marks with known intersections with `DraftCheck.affected`
-  go stale. Do not darken the whole surface. Never fabricate a range.
+  spans at its boundary. The model source document ID is
+  `${model.study}:${model.id}` and its offsets refer to the verbatim model
+  text, not the combined evaluation program. Mark and channel sources are
+  not the same as transitive dependencies. `null` dependencies mean unknown,
+  not “all marks”. Only marks with known intersections with
+  `DraftCheck.affected` go stale. Do not darken the whole surface. Never
+  fabricate a range.
 - Keep the core's presentation of numbers and expressions; presentation
   may map the pinned core's ASCII operators to README notation and round
   an approximate display. This is never applied to source, underlying

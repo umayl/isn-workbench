@@ -7,6 +7,7 @@ import 'orbit_theme.dart';
 import 'shell/site_example.dart';
 import 'shell/tool_ports.dart';
 import 'shell/workbench_screen.dart';
+import 'trail/trail_store.dart';
 
 void main() {
   configureSiteHistory();
@@ -15,9 +16,10 @@ void main() {
 }
 
 class WorkbenchApp extends StatefulWidget {
-  const WorkbenchApp({super.key, this.module});
+  const WorkbenchApp({super.key, this.module, this.trail});
 
   final String? module;
+  final TrailStore? trail;
 
   @override
   State<WorkbenchApp> createState() => _WorkbenchAppState();
@@ -26,6 +28,7 @@ class WorkbenchApp extends StatefulWidget {
 class _WorkbenchAppState extends State<WorkbenchApp> {
   final _preferences = TemporaryPreferences();
   final _intake = TemporaryIntake();
+  late final _trail = widget.trail ?? PersistentTrailStore.platform();
   final _themes = Future.wait([
     OrbitTheme.load(Brightness.light),
     OrbitTheme.load(Brightness.dark),
@@ -86,6 +89,7 @@ class _WorkbenchAppState extends State<WorkbenchApp> {
                   module: widget.module,
                   preferences: _preferences,
                   intake: _intake,
+                  trail: _trail,
                 ),
         );
       },

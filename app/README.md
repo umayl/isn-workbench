@@ -39,13 +39,18 @@ The build script respects `CARGO_TARGET_DIR`. The staged wasm is ignored by
 Git; restage it after rebuilding the bridge. From `app`, run `flutter analyze`
 and `flutter build web --no-web-resources-cdn`. Serve `build\web` over HTTP,
 including its `isn_bridge.wasm` next to `index.html`.
+For a deployment at `/workbench/`, build with `--base-href /workbench/`
+and serve the module from `/workbench/isn_bridge.wasm`.
 
 For `flutter test`, first run `dart run tool\build_bridge.dart native` from
 `packages\isn_core`. The scrub test uses the actual native bridge.
 With a web build served on port 8483 and a test Chrome instance listening
 for debugging on port 9340, run `node test\contracts\browser_journey.mjs`
-exercises the live editor, Undo, trail return, branching, and view switch.
-Add `--site` to test a local pinned site example and both return paths.
+to exercise the live editor, Undo, trail return, branching, and view switch.
+Add `--site` to check the pinned site example and both return paths, or
+`--viewports` to check that the scrubber fits without page scrolling at
+four viewport sizes. For a staged build, set `WORKBENCH_URL` to its
+server URL and `WORKBENCH_BUILD` to its output folder.
 
 ## Export built-in tokens for the site
 
@@ -77,9 +82,9 @@ place without a progress message. The editor preserves the draft's exact
 source text. Until a broken draft recovers, the last valid revision stays
 on the canvas, and the editor links to its errors.
 
-The temporary trail keeps model edits and observations for the open
-session. Undo appends a reversing edit; trail return restores a node
-without erasing later choices. The persistent store, full editor,
-repository intake, solvers, and full Settings are separate packages not
-yet connected to the shell. See [the contract](WORKBENCH-CONTRACT.md) for
-the site handoff, ownership, and acceptance journey.
+The trail keeps model edits and observations across reloads in this
+browser. Undo appends a reversing edit; trail return restores a node
+without erasing later choices. Opening a pinned site example starts a
+fresh trail. The full trail view, editor, repository intake, solvers,
+and Settings are not yet connected. See [the contract](WORKBENCH-CONTRACT.md)
+for the site handoff, ownership, and acceptance journey.

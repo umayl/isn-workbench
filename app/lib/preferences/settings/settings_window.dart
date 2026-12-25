@@ -10,6 +10,7 @@ import '../preferences_scope.dart';
 import '../preferences_store.dart';
 import '../settings_schema.dart';
 import 'controls.dart';
+import 'keyboard_page.dart';
 import 'settings_search.dart';
 import 'theme_pages.dart';
 
@@ -140,6 +141,7 @@ class _SettingsWindowState extends State<SettingsWindow> {
                           SettingsSection.theme => themePanels,
                           SettingsSection.type => typePanels,
                           SettingsSection.motion => motionPanels,
+                          SettingsSection.keyboard => keyboardPanels,
                           _ => null,
                         },
                         messages: _messages,
@@ -506,10 +508,10 @@ class _Results extends StatelessWidget {
                             messages: messages,
                             highlight: query,
                           ),
-                          _ => _HitRow(
-                            hit: hit,
-                            query: query,
-                            onOpen: () => onOpen(section),
+                          CommandHit(:final command) => CommandTile(
+                            command,
+                            messages: messages,
+                            highlight: query,
                           ),
                         },
                     ],
@@ -519,36 +521,6 @@ class _Results extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// A token or command match; opening jumps to the page that edits it.
-class _HitRow extends StatelessWidget {
-  const _HitRow({required this.hit, required this.query, required this.onOpen});
-
-  final SettingsHit hit;
-  final String query;
-  final VoidCallback onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final (description, id) = switch (hit) {
-      TokenHit(:final spec) => (spec.description, spec.path),
-      CommandHit(:final command) => (command.description, command.id),
-      SettingHit() => ('', ''),
-    };
-    return SettingRow(
-      label: hit.label,
-      description: description,
-      highlight: query,
-      badges: [SettingBadge(hit.group)],
-      control: SettingsButton(
-        id,
-        icon: Icons.arrow_forward,
-        tooltip: 'Open ${hit.section.label}',
-        onPressed: onOpen,
-      ),
     );
   }
 }

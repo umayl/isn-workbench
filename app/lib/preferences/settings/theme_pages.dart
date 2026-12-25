@@ -3,12 +3,8 @@
 /// themes are never changed; the first edit makes a custom copy.
 library;
 
-import 'dart:convert';
-
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../contracts/workbench.dart';
 import '../preferences_scope.dart';
@@ -17,14 +13,21 @@ import '../settings_schema.dart';
 import '../theme_document.dart';
 import '../workbench_theme.dart';
 import 'controls.dart';
+import 'files.dart';
 import 'settings_search.dart';
 
-const _themeType = XTypeGroup(
-  label: 'ISN theme',
-  extensions: ['json'],
-  mimeTypes: ['application/json'],
-  uniformTypeIdentifiers: ['public.json'],
-);
+/// Asks for pasted JSON; null if cancelled or blank.
+Future<String?> pasteJson(BuildContext context, String title, String hint) async {
+  final text = await showDialog<String>(
+    context: context,
+    builder: (_) => _PasteDialog(
+      theme: WorkbenchTheme.of(context),
+      title: title,
+      hint: hint,
+    ),
+  );
+  return text == null || text.trim().isEmpty ? null : text;
+}
 
 /// The last rejection or warning list, shown above the theme library until
 /// the next action.
@@ -126,40 +129,20 @@ class ThemeLibraryPanel extends StatelessWidget {
   final ThemeMessages messages;
 
   Future<void> _importFile(LocalPreferencesStore store) async {
-    final file = await openFile(acceptedTypeGroups: const [_themeType]);
-    if (file == null) return;
-    await importThemeSource(store, messages, await file.readAsString());
+    final text = await openJsonText();
+    if (text != null) await importThemeSource(store, messages, text);
   }
 
   Future<void> _importPaste(BuildContext context, LocalPreferencesStore store) async {
-    final text = await showDialog<String>(
-      context: context,
-      builder: (dialog) => _PasteDialog(theme: WorkbenchTheme.of(context)),
-    );
-    if (text != null && text.trim().isNotEmpty) {
-      await importThemeSource(store, messages, text);
-    }
+    final text = await pasteJson(context, 'Paste a theme', '{ "format": "isn-theme", … }');
+    if (text != null) await importThemeSource(store, messages, text);
   }
 
-  Future<void> _export(BuildContext context, ThemeDocument document) async {
-    final text = document.encode();
-    final fileName = '${document.name.replaceAll(RegExp(r'[^\w-]+'), '-')}.json';
-    if (!kIsWeb) {
-      final location = await getSaveLocation(
-        acceptedTypeGroups: const [_themeType],
-        suggestedName: fileName,
-      );
-      if (location == null) return;
-      await XFile.fromData(
-        utf8.encode(text),
-        mimeType: 'application/json',
-        name: fileName,
-      ).saveTo(location.path);
-      messages.value = (title: 'Exported to ${location.path}', issues: const [], error: false);
-      return;
+  Future<void> _export(ThemeDocument document) async {
+    final result = await saveJsonText(fileNameFor(document.name), document.encode());
+    if (result != null) {
+      messages.value = (title: '“${document.name}”: $result', issues: const [], error: false);
     }
-    await Clipboard.setData(ClipboardData(text: text));
-    messages.value = (title: 'Copied “${document.name}” to the clipboard', issues: const [], error: false);
   }
 
   @override
@@ -186,7 +169,7 @@ class ThemeLibraryPanel extends StatelessWidget {
           valueListenable: messages,
           builder: (context, message, _) => message == null
               ? const SizedBox.shrink()
-              : _MessageBox(message, onDismiss: () => messages.value = null),
+              : MessageBox(message, onDismiss: () => messages.value = null),
         ),
         for (final option in options)
           _ThemeOption(
@@ -197,7 +180,7 @@ class ThemeLibraryPanel extends StatelessWidget {
               final id = await store.putTheme(store.duplicate(option.document));
               await store.selectTheme(CommunityTheme(id));
             }),
-            onExport: () => _export(context, option.document),
+            onExport: () => _export(option.document),
             onRemove: option.stored == null
                 ? null
                 : () => _guard(messages, () => store.removeTheme(option.stored!.id)),
@@ -331,8 +314,8 @@ class _ThemeOption extends StatelessWidget {
   }
 }
 
-class _MessageBox extends StatelessWidget {
-  const _MessageBox(this.message, {required this.onDismiss});
+class MessageBox extends StatelessWidget {
+  const MessageBox(this.message, {super.key, required this.onDismiss});
 
   final ThemeMessage message;
   final VoidCallback onDismiss;
@@ -398,9 +381,11 @@ class _MessageBox extends StatelessWidget {
 }
 
 class _PasteDialog extends StatefulWidget {
-  const _PasteDialog({required this.theme});
+  const _PasteDialog({required this.theme, required this.title, required this.hint});
 
   final WorkbenchTheme theme;
+  final String title;
+  final String hint;
 
   @override
   State<_PasteDialog> createState() => _PasteDialogState();
@@ -422,7 +407,7 @@ class _PasteDialogState extends State<_PasteDialog> {
       data: wb.material(),
       child: AlertDialog(
         backgroundColor: wb.chromePanel,
-        title: const Text('Paste a theme'),
+        title: Text(widget.title),
         content: SizedBox(
           width: 520,
           child: TextField(
@@ -434,9 +419,7 @@ class _PasteDialogState extends State<_PasteDialog> {
               fontSize: 12,
               color: wb.chromeText,
             ),
-            decoration: const InputDecoration(
-              hintText: '{ "format": "isn-theme", … }',
-            ),
+            decoration: InputDecoration(hintText: widget.hint),
           ),
         ),
         actions: [

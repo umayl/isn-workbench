@@ -15,8 +15,11 @@ pub const PANICKED: i32 = 101;
 
 /// Answers one request as `isn json` does: the response, or why the request cannot be read.
 pub fn answer(request: &[u8]) -> Result<String, String> {
-    let request = request.strip_prefix("\u{feff}".as_bytes()).unwrap_or(request);
-    let req: Request = serde_json::from_slice(request).map_err(|e| format!("invalid request: {e}"))?;
+    let request = request
+        .strip_prefix("\u{feff}".as_bytes())
+        .unwrap_or(request);
+    let req: Request =
+        serde_json::from_slice(request).map_err(|e| format!("invalid request: {e}"))?;
     Ok(serde_json::to_string(&respond(&req)).expect("a response serializes"))
 }
 
@@ -29,13 +32,25 @@ pub fn answer(request: &[u8]) -> Result<String, String> {
 ///
 /// `request` points at `len` readable bytes, or `len` is 0. `out` and `out_len` are writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn isn_respond(request: *const u8, len: usize, out: *mut *mut u8, out_len: *mut usize) -> i32 {
-    let request = if len == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(request, len) } };
+pub unsafe extern "C" fn isn_respond(
+    request: *const u8,
+    len: usize,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    let request = if len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(request, len) }
+    };
     let (status, text) = match catch_unwind(|| answer(request)) {
         Ok(Ok(response)) => (RESPONSE, response),
         Ok(Err(reason)) => (UNREADABLE, reason),
         Err(panic) => {
-            let message = panic.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| panic.downcast_ref::<String>().cloned());
+            let message = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned());
             (PANICKED, message.unwrap_or_default())
         }
     };

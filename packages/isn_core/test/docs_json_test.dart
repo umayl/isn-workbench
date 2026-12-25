@@ -69,7 +69,9 @@ void main() {
     final example = docs.split("\$ echo '")[1];
     final at = example.indexOf("' | isn json\n");
     final request = example.substring(0, at);
-    final printed = const LineSplitter().convert(example.substring(at + "' | isn json\n".length)).first;
+    final printed = const LineSplitter()
+        .convert(example.substring(at + "' | isn json\n".length))
+        .first;
     final answer = await core.respond(request);
     expect(answer, isA<Unreadable>());
     expect((answer as Unreadable).reason, printed);

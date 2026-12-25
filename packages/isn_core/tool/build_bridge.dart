@@ -17,10 +17,20 @@ Future<void> main(List<String> args) async {
   for (final name in targets) {
     final (cargoArgs, built) = switch (name) {
       'native' => (const <String>[], 'release/${_nativeLibrary()}'),
-      'web' => (const ['--target', 'wasm32-unknown-unknown'], 'wasm32-unknown-unknown/release/isn_bridge.wasm'),
+      'web' => (
+        const ['--target', 'wasm32-unknown-unknown'],
+        'wasm32-unknown-unknown/release/isn_bridge.wasm',
+      ),
       _ => throw ArgumentError('unknown target `$name`: expected `native` or `web`'),
     };
-    await _run('cargo', ['build', '--release', '--locked', '--manifest-path', _manifest, ...cargoArgs]);
+    await _run('cargo', [
+      'build',
+      '--release',
+      '--locked',
+      '--manifest-path',
+      _manifest,
+      ...cargoArgs,
+    ]);
     final from = File('$target/$built');
     final to = from.copySync(File.fromUri(output.uri.resolve(from.uri.pathSegments.last)).path);
     stdout.writeln('$name: ${to.path}');
@@ -42,8 +52,11 @@ Future<String> _targetDirectory() async {
     '--manifest-path',
     _manifest,
   ], runInShell: Platform.isWindows);
-  if (result.exitCode != 0) throw ProcessException('cargo', ['metadata'], '${result.stderr}', result.exitCode);
-  return (jsonDecode(result.stdout as String) as Map<String, Object?>)['target_directory'] as String;
+  if (result.exitCode != 0) {
+    throw ProcessException('cargo', ['metadata'], '${result.stderr}', result.exitCode);
+  }
+  return (jsonDecode(result.stdout as String) as Map<String, Object?>)['target_directory']
+      as String;
 }
 
 Future<void> _run(String executable, List<String> args) async {

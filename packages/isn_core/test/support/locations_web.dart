@@ -8,7 +8,9 @@ import 'package:web/web.dart' as web;
 String get bridge => Uri.base.resolve('../build/isn_bridge.wasm').toString();
 
 Future<String> fixture(String name) async {
-  final response = await web.window.fetch(Uri.base.resolve('fixtures/$name').toString().toJS).toDart;
+  final response = await web.window
+      .fetch(Uri.base.resolve('fixtures/$name').toString().toJS)
+      .toDart;
   if (!response.ok) throw StateError('fixtures/$name: ${response.status}');
   return (await response.text().toDart).toDart;
 }

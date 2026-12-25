@@ -27,19 +27,21 @@ void main() {
   setUp(() async => core = await IsnCore.open(module: bridge));
   tearDown(() => core.close());
 
-  test('of requests made together only the newest is answered, after the others are dropped',
-      () async {
-    final order = <int>[];
-    Future<Answer> made(int at) => core.respond(count(at)).then((answer) {
-      order.add(at);
-      return answer;
-    });
-    final answers = await Future.wait([made(1), made(2), made(3)]);
-    expect(answers[0], isA<Dropped>());
-    expect(answers[1], isA<Dropped>());
-    expect(display(answers[2]), '4');
-    expect(order, [1, 2, 3]);
-  });
+  test(
+    'of requests made together only the newest is answered, after the others are dropped',
+    () async {
+      final order = <int>[];
+      Future<Answer> made(int at) => core.respond(count(at)).then((answer) {
+        order.add(at);
+        return answer;
+      });
+      final answers = await Future.wait([made(1), made(2), made(3)]);
+      expect(answers[0], isA<Dropped>());
+      expect(answers[1], isA<Dropped>());
+      expect(display(answers[2]), '4');
+      expect(order, [1, 2, 3]);
+    },
+  );
 
   test('a request being read is dropped by a newer one, whose own answer follows', () async {
     // The first request goes to the core at once, so it is still being read when the second is

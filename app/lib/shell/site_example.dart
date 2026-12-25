@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../contracts/workbench.dart';
+import '../trail/trail_graph.dart';
 import 'site_example_stub.dart'
     if (dart.library.js_interop) 'site_example_web.dart'
     as platform;
@@ -135,8 +136,12 @@ final class SiteStudy {
       views: List.unmodifiable(views),
       initial: (
         model: (
-          study:
-              'example:$revision:$path:${DateTime.now().microsecondsSinceEpoch}',
+          study: siteStudyId(
+            revision: revision,
+            path: path,
+            view: view.id,
+            inputs: link.bindings,
+          ),
           id: 1,
           source: source,
           inputs: link.bindings,

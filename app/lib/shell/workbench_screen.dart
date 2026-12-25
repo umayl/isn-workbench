@@ -9,6 +9,9 @@ import '../canvas/orbit_instrument.dart';
 import '../contracts/workbench.dart';
 import '../orbit_theme.dart';
 import '../region_scroll.dart';
+import '../study/playback.dart';
+import '../trail/trail_graph.dart';
+import '../trail/trail_view.dart';
 import 'site_example.dart';
 import 'source_workspace.dart';
 import 'tool_ports.dart';
@@ -46,13 +49,11 @@ enum _ViewCommand { source, import }
 
 class _WorkbenchScreenState extends State<WorkbenchScreen> {
   static const _lastStep = 300;
-  static const _playStep = 5;
 
   final _slider = FocusNode(debugLabel: 'Scrubber');
   final _editor = FocusNode(debugLabel: 'Source');
   final _studyControl = FocusNode(debugLabel: 'Study menu');
   final _viewAnchor = GlobalKey();
-  final _trailScroll = ScrollController();
   ShellBridgeEngine? _engine;
   WorkbenchController? _controller;
   StreamSubscription<WorkbenchState>? _subscription;
@@ -107,10 +108,32 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
         await pending.close();
         return;
       }
+      var initial = site?.initial ?? initialStudy;
+      if (site != null) {
+        final restored = await widget.trail.restore(initial.model.study);
+        if (restored != null && !sameBaseline(restored, initial)) {
+          final model = initial.model;
+          initial = (
+            model: (
+              study: '${model.study}:${DateTime.now().microsecondsSinceEpoch}',
+              id: model.id,
+              source: model.source,
+              inputs: model.inputs,
+              imports: model.imports,
+            ),
+            view: initial.view,
+            coordinate: initial.coordinate,
+          );
+        }
+      }
+      if (!mounted) {
+        await pending.close();
+        return;
+      }
       final controller = await WorkbenchController.open(
         engine: pending,
         trail: widget.trail,
-        initial: site?.initial ?? initialStudy,
+        initial: initial,
         intake: widget.intake,
         initialLabel: site == null
             ? 'Opened study'
@@ -232,8 +255,14 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
       return;
     }
     if (_stepOf(state.selected) == _lastStep) return;
+    // coordinateAt reads a step as hundredths of the axis unit.
+    final playback = Playback(
+      from: _stepOf(state.selected),
+      to: _lastStep,
+      stepsPerUnit: 100,
+    );
     setState(() {
-      _play = Timer.periodic(const Duration(milliseconds: 50), (_) async {
+      _play = Timer.periodic(const Duration(milliseconds: 16), (_) async {
         final current = _state;
         if (_reduceMotion ||
             current == null ||
@@ -242,14 +271,14 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
           return;
         }
         if (_playingRead) return;
-        final step = _stepOf(current.selected);
-        final next = math.min(step + _playStep, _lastStep);
+        final next = playback.next();
+        if (next == null) return;
         _playingRead = true;
         try {
           await _send(ScrubTo(coordinateAt(next), ScrubPhase.keyboard));
         } finally {
           _playingRead = false;
-          if (mounted && next == _lastStep) setState(_stop);
+          if (mounted && playback.finished) setState(_stop);
         }
       });
     });
@@ -265,7 +294,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     _slider.dispose();
     _editor.dispose();
     _studyControl.dispose();
-    _trailScroll.dispose();
     super.dispose();
   }
 
@@ -315,7 +343,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
                           ? Center(
                               child: Text(
                                 _opening
-                                    ? 'Opening the study…'
+                                    ? 'Opening the studyâ€¦'
                                     : 'Study unavailable',
                               ),
                             )
@@ -330,7 +358,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
                               ],
                             ),
                     ),
-                    if (state != null) _trail(state.trail),
+                    if (state != null) _trail(state),
                   ],
                 ),
               );
@@ -348,7 +376,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
         menuChildren: [
           _menu('ISN source', _StudyCommand.source),
           _menu('Draw this differently', _StudyCommand.views),
-          _menu('Import…', _StudyCommand.intake),
+          _menu('Importâ€¦', _StudyCommand.intake),
           _menu('Search actions', _StudyCommand.search),
           _menu('Undo model edit', _StudyCommand.undo),
           if (_exampleLink != null)
@@ -358,7 +386,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
           focusNode: _studyControl,
           onPressed: menu.isOpen ? menu.close : menu.open,
           child: Text(
-            'Study: ${_siteStudy?.title ?? 'Falling ball'} ▾',
+            'Study: ${_siteStudy?.title ?? 'Falling ball'} â–¾',
             style: const TextStyle(fontStyle: FontStyle.italic),
           ),
         ),
@@ -465,7 +493,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
           .firstOrNull;
       final previewNotice = state.preview == null
           ? null
-          : 'Previewing ${state.preview!.label.replaceFirst('View: ', '')} · readings unchanged';
+          : 'Previewing ${state.preview!.label.replaceFirst('View: ', '')} Â· readings unchanged';
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -482,7 +510,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
                 TextButton(
                   key: _viewAnchor,
                   onPressed: () => _viewMenu(context, null),
-                  child: Text('${state.displayed.view.label} ▾'),
+                  child: Text('${state.displayed.view.label} â–¾'),
                 ),
               ],
             ),
@@ -539,7 +567,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
                 if (state.orbitOffer case final offer?)
                   TextButton(
                     onPressed: () => _inspectOrbitOffer(offer),
-                    child: const Text('Review proposed Orbit bindings…'),
+                    child: const Text('Review proposed Orbit bindingsâ€¦'),
                   ),
               ],
             ),
@@ -593,7 +621,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
                 ),
                 if (box.maxWidth >= 580)
                   Text(
-                    _reduceMotion ? '0–3 s' : '0–3 s · up to 1 s/s',
+                    _reduceMotion ? '0â€“3 s' : '0â€“3 s Â· up to 1 s/s',
                     style: TextStyle(color: _palette.secondary),
                   ),
                 Expanded(child: _scrubber(step)),
@@ -652,57 +680,13 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     ),
   );
 
-  Widget _trail(TrailGraph trail) => Semantics(
-    container: true,
-    label: 'Study trail',
-    child: Container(
-      height: 55,
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(color: _palette.floor, width: _palette.hairline),
-        ),
-      ),
-      child: ListView.separated(
-        controller: _trailScroll,
-        scrollDirection: Axis.horizontal,
-        itemCount: trail.nodes.length,
-        separatorBuilder: (context, index) => Center(
-          child: SizedBox(
-            width: 18,
-            child: Divider(color: _palette.floor, thickness: 0.6),
-          ),
-        ),
-        itemBuilder: (context, index) {
-          final node = trail.nodes.values.elementAt(index);
-          final symbol = node.kind == TrailKind.observation ? '◇' : '●';
-          final current = node.id == trail.cursor;
-          final sibling = trail.nodes.values.any(
-            (other) => other.parent == node.parent && other.id != node.id,
-          );
-          return Semantics(
-            selected: current,
-            label:
-                'Node ${node.id}, ${node.label}${sibling ? ', branch from ${node.parent}' : ''}',
-            child: TextButton(
-              onPressed: () {
-                setState(_stop);
-                unawaited(_send(ReturnToTrail(node.id)));
-              },
-              child: Text(
-                '${current
-                    ? '◉'
-                    : sibling
-                    ? '↳ $symbol'
-                    : symbol}  ${node.label}',
-                style: TextStyle(
-                  color: current ? _palette.ink : _palette.secondary,
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    ),
+  Widget _trail(WorkbenchState state) => TrailView(
+    state: state,
+    reduceMotion: _reduceMotion,
+    onAction: (action) {
+      if (action is ReturnToTrail) setState(_stop);
+      unawaited(_send(action));
+    },
   );
 
   void _viewMenu(BuildContext context, Offset? global) {
@@ -741,7 +725,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
           ),
           const PopupMenuItem(
             value: _ViewCommand.import,
-            child: Text('Import view…'),
+            child: Text('Import viewâ€¦'),
           ),
         ],
       ).then((choice) {
@@ -887,8 +871,8 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
                       const Text('Keyboard'),
                       const Text(
                         'Scrub: arrows, Page Up/Down, Home/End\n'
-                        'Canvas: Space to play, +/− to zoom, Shift+F10 for actions\n'
-                        'Search actions: Ctrl/⌘+K',
+                        'Canvas: Space to play, +/âˆ’ to zoom, Shift+F10 for actions\n'
+                        'Search actions: Ctrl/âŒ˜+K',
                       ),
                     ],
                   ),
@@ -919,7 +903,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
               ('ISN source', _StudyCommand.source),
               ('Draw this differently', _StudyCommand.views),
               ('Undo model edit', _StudyCommand.undo),
-              ('Import…', _StudyCommand.intake),
+              ('Importâ€¦', _StudyCommand.intake),
             ])
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(context, command),

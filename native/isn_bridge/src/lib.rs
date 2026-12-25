@@ -22,7 +22,8 @@ pub fn answer(request: &[u8]) -> Result<String, String> {
 
 /// Answers the `len` bytes of UTF-8 JSON at `request`, and returns [`RESPONSE`], [`UNREADABLE`]
 /// or [`PANICKED`]. The text that goes with it is left in `*out` and `*out_len`; the caller
-/// releases it with [`isn_free`].
+/// releases it with [`isn_free`]. Neither `out` nor `out_len` needs to be aligned, so a host may
+/// point both into a buffer from [`isn_alloc`].
 ///
 /// # Safety
 ///
@@ -40,8 +41,8 @@ pub unsafe extern "C" fn isn_respond(request: *const u8, len: usize, out: *mut *
     };
     let text = Box::into_raw(text.into_bytes().into_boxed_slice());
     unsafe {
-        *out_len = text.len();
-        *out = text.cast();
+        out_len.write_unaligned(text.len());
+        out.write_unaligned(text.cast());
     }
     status
 }

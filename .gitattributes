@@ -1,0 +1,2 @@
+# A byte-for-byte copy of the core's docs/json.md: never convert its line endings.
+packages/isn_core/test/fixtures/json.md -text

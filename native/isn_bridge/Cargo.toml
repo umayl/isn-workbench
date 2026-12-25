@@ -1,0 +1,17 @@
+[package]
+name = "isn_bridge"
+version = "0.1.0"
+edition = "2024"
+description = "The ISN core's JSON boundary as a C ABI, for dart:ffi on the desktop and JavaScript on the web"
+license = "MIT"
+publish = false
+
+[lib]
+# cdylib: the desktop library and the wasm module. rlib: the tests and the benchmark.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# `respond` reads one coordinate, so the `parallel` feature, which only `read_many` uses, would add
+# rayon to the binary for nothing. Without it the same build serves wasm32, which has no threads.
+isn = { git = "https://github.com/umayl/isn", rev = "fe6c7b3429b045fc84d68c23d5746e315f50cb98", default-features = false }
+serde_json = "1"

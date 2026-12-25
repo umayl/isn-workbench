@@ -38,6 +38,7 @@ final class _FakeEngine implements StudyEngine {
         if (broken)
           (
             severity: DiagnosticSeverity.error,
+            fixes: const <DiagnosticFix>[],
             code: 'syntax',
             message: 'expected an expression',
             range: null,
@@ -54,6 +55,7 @@ const _view = (
   query: 'lanes()',
   origin: null,
   acceptedBindings: null,
+  spread: null,
 );
 
 const _cursor = (key: '3/2', display: '1.5', number: 1.5);
@@ -193,6 +195,7 @@ void main() {
         query: 'lanes()',
         origin: null,
         acceptedBindings: null,
+        spread: null,
       );
       const HistoryQuery query = (stream: 'v', cursor: _cursor, view: view);
       final steps = HistoryReplay.steps(

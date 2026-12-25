@@ -87,8 +87,7 @@ bool bindsName(String source, String name) =>
 /// lacks.
 ViewState look(VisnBase base, ModelRevision model, String stream) {
   final bindings = [
-    for (final MapEntry(key: name, value: expression)
-        in base.freeNames.entries)
+    for (final MapEntry(key: name, value: expression) in base.freeNames.entries)
       if (!bindsName(model.source, name) && !model.inputs.containsKey(name))
         '$name: $expression',
   ];

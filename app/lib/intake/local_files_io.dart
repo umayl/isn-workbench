@@ -1,29 +1,57 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/widgets.dart';
+
 import 'local_files.dart';
 
 LocalFiles get localFiles => const _Desktop();
 
-/// The desktop reads typed paths. A native chooser and window drops need plugins the app does
-/// not depend on yet (file_selector, desktop_drop), so [canChoose] and [canDrop] are false.
+// file_selector and desktop_drop serve desktop windows; other io platforms read typed paths.
+final _desktop = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+
+// The first group is the dialog's default filter, so it lists every kind the intake takes.
+const _types = [
+  XTypeGroup(
+    label: 'ISN, theme or manifest',
+    extensions: ['isn', 'json', 'manifest'],
+  ),
+  XTypeGroup(label: 'ISN', extensions: ['isn']),
+  XTypeGroup(label: 'Theme', extensions: ['json']),
+  XTypeGroup(label: 'Manifest', extensions: ['manifest']),
+];
+
+/// The desktop chooses with the system file dialog (file_selector), takes drops on the window
+/// (desktop_drop) and also reads typed paths.
 final class _Desktop implements LocalFiles {
   const _Desktop();
 
   @override
-  bool get canChoose => false;
+  bool get canChoose => _desktop;
 
   @override
-  bool get canDrop => false;
+  bool get canDrop => _desktop;
 
   @override
   bool get canOpenPaths => true;
 
   @override
-  Future<List<PickedFile>> chooseFiles() async => const [];
+  Future<List<PickedFile>> chooseFiles() async {
+    final chosen = await openFiles(acceptedTypeGroups: _types);
+    return [
+      for (final file in chosen)
+        (name: file.name, content: await _text(File(file.path))),
+    ];
+  }
 
   @override
-  Future<ProjectFolder?> chooseFolder() async => null;
+  Future<ProjectFolder?> chooseFolder() async {
+    final path = await getDirectoryPath();
+    if (path == null) return null;
+    return await openPath(path) as ProjectFolder;
+  }
 
   @override
   Future<Object> openPath(String path) async {
@@ -34,7 +62,10 @@ final class _Desktop implements LocalFiles {
       case FileSystemEntityType.directory:
         final root = Directory(path);
         final files = <({String path, String content})>[];
-        await for (final entity in root.list(recursive: true, followLinks: false)) {
+        await for (final entity in root.list(
+          recursive: true,
+          followLinks: false,
+        )) {
           if (entity is! File) continue;
           final relative = entity.path
               .substring(root.path.length)
@@ -58,10 +89,61 @@ final class _Desktop implements LocalFiles {
     required void Function(List<PickedFile> files, List<String> problems)
     dropped,
   }) => () {};
+
+  @override
+  Widget dropTarget({
+    required Widget child,
+    required void Function(bool over) dragging,
+    required void Function(List<PickedFile> files, List<String> problems)
+    dropped,
+  }) => !_desktop
+      ? child
+      : DropTarget(
+          onDragEntered: (_) => dragging(true),
+          onDragExited: (_) => dragging(false),
+          onDragDone: (detail) async {
+            dragging(false);
+            final (files, problems) = await readDrop([
+              for (final item in detail.files)
+                (path: item.path, folder: item is DropItemDirectory),
+            ]);
+            dropped(files, problems);
+          },
+          child: child,
+        );
+}
+
+/// Reads dropped [items] as files to preview; folders and unreadable files become problems
+/// that say why, never silent skips.
+Future<(List<PickedFile>, List<String>)> readDrop(
+  List<({String path, bool folder})> items,
+) async {
+  final files = <PickedFile>[];
+  final problems = <String>[];
+  for (final item in items) {
+    final name = _base(item.path);
+    if (item.folder ||
+        await FileSystemEntity.type(item.path) ==
+            FileSystemEntityType.directory) {
+      problems.add(
+        '$name is a folder. Open a folder as a study; import one file at a time.',
+      );
+      continue;
+    }
+    try {
+      files.add((name: name, content: await _text(File(item.path))));
+    } on FileSystemException catch (error) {
+      problems.add('$name: ${error.message}');
+    }
+  }
+  return (files, problems);
 }
 
 String _base(String path) {
-  final parts = path.replaceAll(r'\', '/').split('/').where((p) => p.isNotEmpty);
+  final parts = path
+      .replaceAll(r'\', '/')
+      .split('/')
+      .where((p) => p.isNotEmpty);
   return parts.isEmpty ? path : parts.last;
 }
 

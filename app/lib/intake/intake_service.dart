@@ -173,7 +173,9 @@ final class CoreIntakeService implements IntakeService {
     ImportArtifact artifact,
   ) {
     final source = artifact.source;
-    if (imports.any((a) => sameSource(a.source, source))) return (imports, null);
+    if (imports.any((a) => sameSource(a.source, source))) {
+      return (imports, null);
+    }
     if (source is PinnedRepositoryFile) {
       for (final (i, existing) in imports.indexed) {
         if (existing.source case final PinnedRepositoryFile old
@@ -208,6 +210,9 @@ final class CoreIntakeService implements IntakeService {
     }
   }
 
+  /// Previews swapping the call's solver for [SolveRequest.stream] of [SolveRequest.solver] (by
+  /// default the stream named like the call's callee). Inputs carry over by name; nothing is
+  /// defaulted or chosen for the user.
   @override
   Future<SolverPreview> previewSolver(SolveRequest request) async {
     final context = request.context;
@@ -228,23 +233,32 @@ final class CoreIntakeService implements IntakeService {
       solverDocument,
       request.solver.content,
     );
-    if (outline.diagnostics.any((d) => d.severity == DiagnosticSeverity.error)) {
+    if (outline.diagnostics.any(
+      (d) => d.severity == DiagnosticSeverity.error,
+    )) {
       throw IntakeIssue(
         IntakeProblem.unreadable,
         '$solverDocument has errors: '
         '${outline.diagnostics.firstWhere((d) => d.severity == DiagnosticSeverity.error).message}',
       );
     }
-    final solver = chooseSolverStream(
+    final callee = source.substring(call.callee.start, call.callee.end);
+    final solver = solverStream(
       outline.streams,
-      source.substring(call.callee.start, call.callee.end),
+      request.stream ?? callee,
       solverDocument,
     );
+    final program = await LayeredProgram.compose(respond, modelLayers(model));
+    final definition = program.streams.values
+        .expand((streams) => streams)
+        .where((s) => s.name == callee)
+        .lastOrNull;
     final proposed = proposeSolverSource(
       source,
       call,
-      solver,
-      stepWidth: _stepWidth(request.arguments),
+      solver: solver,
+      calleeInputs: definition?.params.map((p) => p.name).toList(),
+      arguments: request.arguments,
     );
     final imports =
         model.imports.any((a) => sameSource(a.source, request.solver.source))
@@ -279,14 +293,6 @@ final class CoreIntakeService implements IntakeService {
     );
   }
 
-  /// The first named argument as the solver writer's `name = expression`; an empty name
-  /// passes the bare expression, which the writer rejects as unnamed.
-  static String? _stepWidth(Map<String, String> arguments) {
-    if (arguments.isEmpty) return null;
-    final MapEntry(:key, :value) = arguments.entries.first;
-    return key.isEmpty ? value : '$key = $value';
-  }
-
   /// The Orbit binding offer (§73 Q1) for what [context] displays, or `null` when there is none.
   ///
   /// Only Orbit's free inputs that the view's source uses and that nothing binds are offered:
@@ -303,7 +309,10 @@ final class CoreIntakeService implements IntakeService {
     final view = context.view;
     final used = {
       for (final name in [orbitRadius, orbitTurn])
-        if (RegExp('(?<![\\w])$name(?![\\w])', unicode: true).hasMatch(view.source))
+        if (RegExp(
+          '(?<![\\w])$name(?![\\w])',
+          unicode: true,
+        ).hasMatch(view.source))
           name,
     };
     if (used.isEmpty) return null;
@@ -324,7 +333,8 @@ final class CoreIntakeService implements IntakeService {
       context: context,
       document: document,
       unbound: unbound,
-      members: members ??
+      members:
+          members ??
           [
             for (final s in own.streams)
               if (s.params.isEmpty) s.name,
@@ -349,10 +359,10 @@ final class CoreIntakeService implements IntakeService {
       studyDocument(model),
       model.source,
     )).streams.map((s) => s.name).toSet();
-    final mentioned = RegExp(r'[^\W\d][\w]*', unicode: true)
-        .allMatches(model.source)
-        .map((m) => m[0]!)
-        .toSet();
+    final mentioned = RegExp(
+      r'[^\W\d][\w]*',
+      unicode: true,
+    ).allMatches(model.source).map((m) => m[0]!).toSet();
     return [
       for (final name in defined)
         if (!own.contains(name) && mentioned.contains(name)) name,
@@ -361,7 +371,9 @@ final class CoreIntakeService implements IntakeService {
 
   /// Resolves every entry of [manifest] to its exact pinned contents, in layer order.
   Future<List<ImportArtifact>> resolveManifest(Manifest manifest) async {
-    if (manifest.diagnostics.any((d) => d.severity == DiagnosticSeverity.error)) {
+    if (manifest.diagnostics.any(
+      (d) => d.severity == DiagnosticSeverity.error,
+    )) {
       throw IntakeIssue(
         IntakeProblem.unreadable,
         '${manifest.document}: ${manifest.diagnostics.first.message}',

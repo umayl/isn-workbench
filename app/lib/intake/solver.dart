@@ -58,124 +58,117 @@ SolverCall parseCall(String source, int start, int end) {
   return (callee: callee, arguments: List.unmodifiable(arguments));
 }
 
-/// The stream of [solver] to call: its only stream with inputs, or the one named like the call.
-/// With several candidates nothing is guessed.
-OutlineStream chooseSolverStream(
+/// The stream named [stream] in [solver], which must take inputs. Nothing is chosen for the
+/// user: a name the file does not define is an error that lists what it does define.
+OutlineStream solverStream(
   List<OutlineStream> streams,
-  String callee,
+  String stream,
   String document,
 ) {
-  final named = streams.where((s) => s.name == callee).toList();
-  if (named.length == 1) return named.single;
   final callable = streams.where((s) => s.params.isNotEmpty).toList();
-  if (callable.length == 1) return callable.single;
-  if (callable.isEmpty) {
-    throw IntakeIssue(
-      IntakeProblem.wrongKind,
-      '$document defines no stream with inputs, so it is not a solver.',
-    );
-  }
+  final named = callable.where((s) => s.name == stream).firstOrNull;
+  if (named != null) return named;
   throw IntakeIssue(
-    IntakeProblem.missingArgument,
-    '$document defines several solvers (${callable.map((s) => '`${s.name}`').join(', ')}); '
-    'import the file that holds the one to use.',
+    IntakeProblem.wrongKind,
+    callable.isEmpty
+        ? '$document defines no stream with inputs, so it is not a solver.'
+        : '$document does not define a solver `$stream`; it defines '
+              '${callable.map((s) => '`${s.name}`').join(', ')}.',
   );
 }
 
-/// The call rewritten to [solver]: the callee renamed, every written input kept verbatim, and
-/// [stepWidth] (`name = expression`, naming one of the solver's inputs) written where the user
-/// put it. An input the call does not write is never filled in.
+String _bare(String name) => name.endsWith('ₜ')
+    ? name.substring(0, name.length - 1)
+    : name.endsWith('_t')
+    ? name.substring(0, name.length - 2)
+    : name;
+
+/// The call rewritten to [solver].
+///
+/// Each input of [solver] takes, by name, the expression the user wrote in [arguments], or else
+/// the expression the call already writes for the input of that name in the call's current
+/// definition ([calleeInputs], in its declared order). An input with neither is an error, as is
+/// an argument naming no input, or a written input the new solver would drop. Nothing is
+/// defaulted and nothing is matched by position across different solvers.
 String proposeSolverSource(
   String source,
-  SolverCall call,
-  OutlineStream solver, {
-  String? stepWidth,
+  SolverCall call, {
+  required OutlineStream solver,
+  required List<String>? calleeInputs,
+  required Map<String, String> arguments,
 }) {
-  final inputs = [
-    for (final p in solver.params) p.anchor ? '${p.name}ₜ' : p.name,
-  ];
-  final arguments = [
-    for (final a in call.arguments) source.substring(a.start, a.end),
-  ];
-  if (stepWidth != null) {
-    final match = RegExp(r'^\s*([^\s=:]+)\s*[=:]\s*(\S.*?)\s*$').firstMatch(stepWidth);
-    if (match == null) {
+  final inputs = [for (final p in solver.params) p.name];
+  String shown(String name) =>
+      solver.params.any((p) => p.name == name && p.anchor) ? '$nameₜ' : name;
+  final signature = '`${solver.name}(${inputs.map(shown).join(', ')})`';
+  final given = <String, String>{};
+  for (final MapEntry(:key, :value) in arguments.entries) {
+    final name = _bare(key.trim());
+    if (!inputs.contains(name)) {
       throw IntakeIssue(
         IntakeProblem.missingArgument,
-        'Write the step width as `input = value`, naming one of '
-        '`${solver.name}(${inputs.join(', ')})`, so it is not placed by guessing.',
+        '$signature has no input `$name`.',
       );
     }
-    final name = match.group(1)!.replaceAll('ₜ', '').replaceAll('_t', '');
-    final index = solver.params.indexWhere((p) => p.name == name);
-    if (index < 0) {
+    if (value.trim().isEmpty) {
       throw IntakeIssue(
         IntakeProblem.missingArgument,
-        '`${solver.name}` has no input `$name`; its inputs are ${inputs.join(', ')}.',
+        'Write a value for `$name`; it is not defaulted.',
       );
     }
-    if (index < arguments.length) {
-      arguments[index] = match.group(2)!;
-    } else if (index == arguments.length) {
-      arguments.add(match.group(2)!);
-    } else {
+    given[name] = value.trim();
+  }
+  final written = <String, String>{};
+  if (call.arguments.isNotEmpty) {
+    if (calleeInputs == null) {
       throw IntakeIssue(
         IntakeProblem.missingArgument,
-        'The call writes ${arguments.length} inputs; `${solver.name}` also needs '
-        '${inputs.sublist(arguments.length, index).join(', ')} before `$name`.',
+        'The current callee `${source.substring(call.callee.start, call.callee.end)}` '
+        'has no definition here to name its inputs, so the written inputs cannot be '
+        'carried over. Write every input of $signature.',
       );
+    }
+    if (calleeInputs.length != call.arguments.length) {
+      throw IntakeIssue(
+        IntakeProblem.wrongKind,
+        'The call writes ${call.arguments.length} inputs, but its definition takes '
+        '${calleeInputs.length}.',
+      );
+    }
+    for (final (i, a) in call.arguments.indexed) {
+      written[_bare(calleeInputs[i])] = source.substring(a.start, a.end);
     }
   }
-  if (arguments.length > inputs.length) {
+  final dropped = [
+    for (final name in written.keys)
+      if (!inputs.contains(name)) '`$name`',
+  ];
+  if (dropped.isNotEmpty) {
     throw IntakeIssue(
       IntakeProblem.wrongKind,
-      'The call writes ${arguments.length} inputs, but `${solver.name}` takes '
-      '${inputs.length}: ${inputs.join(', ')}.',
+      '$signature has no input for what the call writes as ${dropped.join(', ')}.',
     );
   }
-  if (arguments.length < inputs.length) {
+  final missing = [
+    for (final name in inputs)
+      if (!given.containsKey(name) && !written.containsKey(name)) '`${shown(name)}`',
+  ];
+  if (missing.isNotEmpty) {
     throw IntakeIssue(
       IntakeProblem.missingArgument,
-      '`${solver.name}` needs ${inputs.sublist(arguments.length).join(', ')}, '
-      'which the call does not write. Nothing is defaulted: write them in the call'
-      '${arguments.length + 1 == inputs.length ? ' or as the step width' : ''}.',
+      '$signature needs ${missing.join(', ')}, which the call does not write. '
+      'Nothing is defaulted: give ${missing.length == 1 ? 'it' : 'them'} a value.',
     );
   }
-  final start = call.callee.start;
   final end = call.arguments.isEmpty
       ? source.indexOf(')', call.callee.end) + 1
       : source.indexOf(')', call.arguments.last.end) + 1;
+  final values = [for (final name in inputs) given[name] ?? written[name]!];
   return source.replaceRange(
-    start,
+    call.callee.start,
     end,
-    _rewrite(source, call, solver.name, arguments, end),
+    '${solver.name}(${values.join(', ')})',
   );
-}
-
-String _rewrite(
-  String source,
-  SolverCall call,
-  String name,
-  List<String> arguments,
-  int end,
-) {
-  // Keep the call's own spacing between inputs where it wrote them.
-  final first = call.arguments.firstOrNull?.start ?? call.callee.end + 1;
-  final last = call.arguments.lastOrNull?.end ?? call.callee.end + 1;
-  final out = StringBuffer(name)
-    ..write(source.substring(call.callee.end, first));
-  for (var i = 0; i < arguments.length; i++) {
-    if (i > 0) {
-      out.write(
-        i < call.arguments.length
-            ? source.substring(call.arguments[i - 1].end, call.arguments[i].start)
-            : ', ',
-      );
-    }
-    out.write(arguments[i]);
-  }
-  out.write(source.substring(last, end));
-  return out.toString();
 }
 
 /// The ranges of [model]'s source a solver preview touches, for the trail.

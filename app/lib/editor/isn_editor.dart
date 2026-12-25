@@ -146,6 +146,7 @@ class IsnEditorState extends State<IsnEditor> {
   final _replaceFocus = FocusNode();
   final _anchor = LayerLink();
   final _overlay = OverlayPortalController();
+  final _spelling = SymbolSpellingFormatter();
 
   /// Texts sent as [EditSource] that the session has not echoed yet.
   final _sent = <String>[];
@@ -1064,7 +1065,11 @@ class IsnEditorState extends State<IsnEditor> {
           enableIMEPersonalizedLearning: false,
           scrollPadding: EdgeInsets.all(_lineHeight * 2),
           decoration: const InputDecoration.collapsed(hintText: null),
-          inputFormatters: const [TagSpellingFormatter(), IndentFormatter()],
+          inputFormatters: [
+            _spelling,
+            const TagSpellingFormatter(),
+            const IndentFormatter(),
+          ],
         ),
       ),
     ),

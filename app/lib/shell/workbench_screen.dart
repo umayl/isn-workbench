@@ -9,13 +9,18 @@ import '../canvas/orbit_instrument.dart';
 import '../contracts/workbench.dart';
 import '../orbit_theme.dart';
 import '../region_scroll.dart';
-import '../study/playback.dart';
+import '../study/engine.dart';
 import '../trail/trail_graph.dart';
 import '../trail/trail_view.dart';
 import 'site_example.dart';
 import 'source_workspace.dart';
 import 'tool_ports.dart';
 import 'workbench_controller.dart';
+import '../views/playback.dart';
+import '../views/registry.dart';
+import '../views/thumbnail.dart';
+import '../views/view_editor.dart';
+import '../views/view_menu.dart';
 
 AxisCoordinate coordinateAt(int step) {
   final value = step / 100;
@@ -45,9 +50,8 @@ class WorkbenchScreen extends StatefulWidget {
 
 enum _StudyCommand { source, views, intake, search, undo, returnToExample }
 
-enum _ViewCommand { source, import }
-
-class _WorkbenchScreenState extends State<WorkbenchScreen> {
+class _WorkbenchScreenState extends State<WorkbenchScreen>
+    with SingleTickerProviderStateMixin {
   static const _lastStep = 300;
 
   final _slider = FocusNode(debugLabel: 'Scrubber');
@@ -59,8 +63,11 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
   StreamSubscription<WorkbenchState>? _subscription;
   ExampleLink? _exampleLink;
   SiteStudy? _siteStudy;
-  Timer? _play;
-  bool _playingRead = false;
+  PlaybackController? _player;
+  double _rate = 1;
+  Future<IsnStudyEngine>? _thumbEngine;
+  int _thumbTicket = 0;
+  late final _thumbnails = ThumbnailReader(_readThumbnail);
   bool _dragging = false;
   int _announced = 225;
   int _traceTicket = 0;
@@ -176,6 +183,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
         unawaited(_trace(context));
       }
     }
+    _player?.sync(updated.selected);
     setState(() {
       if (!_dragging) {
         _announced = _stepOf(updated.frame?.request.context.coordinate);
@@ -236,58 +244,68 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     }
   }
 
-  void _stop() {
-    _play?.cancel();
-    _play = null;
-  }
+  void _stop() => _player?.hold();
 
   bool _bounded(String source) => _siteStudy == null && knownStudyRange(source);
 
-  void _playback() {
-    final state = _state;
-    if (state == null || !_bounded(state.displayed.model.source)) return;
-    if (_reduceMotion) {
-      _scrub(_stepOf(state.selected) + 1, ScrubPhase.keyboard);
-      return;
-    }
-    if (_play != null) {
-      setState(_stop);
-      return;
-    }
-    if (_stepOf(state.selected) == _lastStep) return;
-    // coordinateAt reads a step as hundredths of the axis unit.
-    final playback = Playback(
-      from: _stepOf(state.selected),
-      to: _lastStep,
-      stepsPerUnit: 100,
+  bool get _playing => _player?.playing ?? false;
+
+  /// The falling ball's authored extent, 0? to 3? in seconds.
+  AxisExtent _extent(ModelRevision model) {
+    final start = model.source.indexOf('[0? ? 1?]');
+    final end = model.source.indexOf('[3?]') + '[3?]'.length;
+    return (
+      start: coordinateAt(0),
+      end: coordinateAt(_lastStep),
+      startClosed: true,
+      endClosed: true,
+      units: 's',
+      evidence: (
+        document: '${model.study}:${model.id}',
+        start: start,
+        end: end,
+      ),
     );
-    setState(() {
-      _play = Timer.periodic(const Duration(milliseconds: 16), (_) async {
-        final current = _state;
-        if (_reduceMotion ||
-            current == null ||
-            !_bounded(current.displayed.model.source)) {
-          setState(_stop);
-          return;
-        }
-        if (_playingRead) return;
-        final next = playback.next();
-        if (next == null) return;
-        _playingRead = true;
-        try {
-          await _send(ScrubTo(coordinateAt(next), ScrubPhase.keyboard));
-        } finally {
-          _playingRead = false;
-          if (mounted && playback.finished) setState(_stop);
-        }
-      });
-    });
+  }
+
+  PlaybackController? _playerFor(WorkbenchState? state) {
+    if (state == null || !_bounded(state.displayed.model.source)) return null;
+    return _player ??=
+        PlaybackController(
+          vsync: this,
+          extent: _extent(state.displayed.model),
+          at: state.selected,
+          rate: _rate,
+          onScrub: (action) => unawaited(_send(action)),
+        )..addListener(() {
+          if (mounted) setState(() {});
+        });
+  }
+
+  void _playback() {
+    final player = _playerFor(_state);
+    if (player == null) return;
+    if (_reduceMotion) {
+      player.step(1 / 100);
+    } else {
+      player.toggle();
+    }
+  }
+
+  Future<ReadFrame> _readThumbnail(TrailContext context) async {
+    // A second engine: the session's answers only its latest read, so
+    // thumbnails sharing it would supersede the canvas frame.
+    final engine = await (_thumbEngine ??= IsnStudyEngine.open(
+      module: widget.module,
+    ));
+    return engine.read((ticket: ++_thumbTicket, context: context));
   }
 
   @override
   void dispose() {
     ++_traceTicket;
-    _stop();
+    _player?.dispose();
+    unawaited(_thumbEngine?.then((engine) => engine.close()));
     unawaited(_subscription?.cancel());
     unawaited(_controller?.close());
     unawaited(_engine?.close());
@@ -608,17 +626,34 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
             Row(
               children: [
                 TextButton(
-                  onPressed: step < _lastStep || _play != null
-                      ? _playback
-                      : null,
+                  onPressed: step < _lastStep || _playing ? _playback : null,
                   child: Text(
                     _reduceMotion
                         ? 'Step coordinate'
-                        : _play == null
-                        ? 'Play'
-                        : 'Pause',
+                        : _playing
+                        ? 'Pause'
+                        : 'Play',
                   ),
                 ),
+                if (!_reduceMotion)
+                  DropdownButton<double>(
+                    value: _rate,
+                    underline: const SizedBox.shrink(),
+                    items: [
+                      for (final rate in playbackRates)
+                        DropdownMenuItem(
+                          value: rate,
+                          child: Text(
+                            '${hundredths((rate * 100).round()).key} s/s',
+                          ),
+                        ),
+                    ],
+                    onChanged: (rate) {
+                      if (rate == null) return;
+                      setState(() => _rate = rate);
+                      _player?.rate = rate;
+                    },
+                  ),
                 if (box.maxWidth >= 580)
                   Text(
                     _reduceMotion ? '0â€“3 s' : '0â€“3 s Â· up to 1 s/s',
@@ -692,61 +727,45 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
   void _viewMenu(BuildContext context, Offset? global) {
     final state = _state;
     if (state == null) return;
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
     final anchor = _viewAnchor.currentContext?.findRenderObject() as RenderBox?;
     final point =
         global ??
         anchor?.localToGlobal(Offset(0, anchor.size.height)) ??
         Offset.zero;
-    final position = RelativeRect.fromSize(
-      Rect.fromPoints(point, point),
-      overlay.size,
-    );
+    final displayed = state.displayed;
+    setState(_stop);
     unawaited(
-      showMenu<Object>(
+      showDrawDifferently(
         context: context,
-        position: position,
-        items: [
-          const PopupMenuItem(
-            enabled: false,
-            child: Text('Draw this differently'),
-          ),
-          for (final view in _siteStudy?.views ?? builtInViews)
-            CheckedPopupMenuItem(
-              value: view,
-              checked: state.displayed.view.id == view.id,
-              child: Text(view.label),
-            ),
-          const PopupMenuDivider(),
-          const PopupMenuItem(
-            value: _ViewCommand.source,
-            child: Text('Read this view'),
-          ),
-          const PopupMenuItem(
-            value: _ViewCommand.import,
-            child: Text('Import viewâ€¦'),
-          ),
-        ],
-      ).then((choice) {
-        if (!mounted || choice == null) return;
+        position: point,
+        displayed: displayed,
+        views: availableViews(
+          model: displayed.model,
+          stream: _siteStudy?.readingQuery ?? 'height',
+          authored: _siteStudy?.views ?? builtInViews,
+          current: displayed.view,
+        ),
+        thumbnails: _thumbnails,
+        trace: _bounded(displayed.model.source)
+            ? [
+                for (var step = 0; step <= _lastStep; step += 30)
+                  coordinateAt(step),
+              ]
+            : const [],
+        onPreview: (view) => unawaited(_send(PreviewView(view))),
+      ).then((choice) async {
+        if (!mounted) return;
         switch (choice) {
           case final ViewState view:
-            _preview(view);
-          case _ViewCommand.source:
-            unawaited(
-              showDialog<void>(
-                context: this.context,
-                builder: (_) => AlertDialog(
-                  title: Text(state.displayed.view.label),
-                  content: RegionScroll(
-                    child: SelectableText(state.displayed.view.source),
-                  ),
-                ),
-              ),
+            await _send(ChooseView(view));
+          case ViewMenuCommand.edit:
+            final current = _state?.displayed ?? displayed;
+            final edited = await showViewEditor(
+              context: this.context,
+              displayed: current,
+              read: _readThumbnail,
             );
-          case _ViewCommand.import:
-            _intake(destination: ImportDestination.view);
+            if (edited != null && mounted) _preview(edited);
         }
       }),
     );

@@ -95,7 +95,13 @@ final class ShellBridgeEngine implements StudyEngine {
           kind: kind,
           display: readingNotation(value?['display'] as String? ?? ''),
           exact: value?['exact'] as bool?,
-          from: null,
+          key: value?['key'] as String?,
+          from: switch (r?['from']) {
+            {'start': final int start, 'end': final int end}
+                when end <= model.source.length =>
+              (document: doc, start: start, end: end),
+            _ => null,
+          },
         ),
       },
       diagnostics: [

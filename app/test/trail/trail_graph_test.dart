@@ -183,6 +183,7 @@ void main() {
             kind: ReadingKind.value,
             display: '1',
             exact: true,
+            key: null,
             from: range,
           ),
         },

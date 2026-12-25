@@ -118,6 +118,8 @@ typedef ReadingValue = ({
   ReadingKind kind,
   String display,
   bool? exact,
+  /// The value exactly as the core keys it (`49/160`), when [exact].
+  String? key,
   SourceRange? from,
 });
 

@@ -78,6 +78,7 @@ final class FakeStudyEngine implements StudyEngine {
           kind: ReadingKind.value,
           display: display,
           exact: true,
+          key: null,
           from: entry,
         ),
       },

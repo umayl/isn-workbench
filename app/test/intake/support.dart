@@ -63,6 +63,7 @@ final class LayeredTestEngine implements StudyEngine {
             : ReadingKind.error,
         display: json['display'] as String? ?? '',
         exact: value?['exact'] as bool?,
+        key: null,
         from: from == null
             ? null
             : program.locate(

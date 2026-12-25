@@ -31,6 +31,7 @@ final class _FakeEngine implements StudyEngine {
             kind: ReadingKind.value,
             display: value.group(1)!,
             exact: !value.group(1)!.contains('.'),
+            key: null,
             from: null,
           ),
       },

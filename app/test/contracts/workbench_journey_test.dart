@@ -104,6 +104,7 @@ final class _NativeJourneyEngine implements StudyEngine {
           kind: ReadingKind.value,
           display: readingNotation(value['display'] as String),
           exact: value['exact'] as bool,
+          key: null,
           from: null,
         ),
       },

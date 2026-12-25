@@ -1,0 +1,3 @@
+tags:
+  probe:
+    skip: "a measurement, not a check: run it with `dart test -p chrome -t probe --run-skipped`"

@@ -8,6 +8,8 @@ import '../canvas/falling_ball.dart';
 import '../canvas/orbit_instrument.dart';
 import '../contracts/workbench.dart';
 import '../orbit_theme.dart';
+import '../preferences/preferences_store.dart';
+import '../preferences/settings/settings_window.dart';
 import '../region_scroll.dart';
 import '../study/engine.dart';
 import '../trail/trail_graph.dart';
@@ -829,6 +831,10 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
 
   void _settings() {
     setState(_stop);
+    if (widget.preferences case final LocalPreferencesStore store) {
+      unawaited(showSettingsWindow(context, store));
+      return;
+    }
     unawaited(
       showDialog<void>(
         context: context,

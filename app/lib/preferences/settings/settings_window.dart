@@ -12,6 +12,7 @@ import '../settings_schema.dart';
 import 'controls.dart';
 import 'keyboard_page.dart';
 import 'settings_search.dart';
+import 'system_page.dart';
 import 'theme_pages.dart';
 
 /// Opens Settings over [context] as a dialog that themes itself from
@@ -142,6 +143,7 @@ class _SettingsWindowState extends State<SettingsWindow> {
                           SettingsSection.type => typePanels,
                           SettingsSection.motion => motionPanels,
                           SettingsSection.keyboard => keyboardPanels,
+                          SettingsSection.system => systemPanels,
                           _ => null,
                         },
                         messages: _messages,
@@ -369,6 +371,9 @@ class _SectionPage extends StatelessWidget {
   final ThemeMessages messages;
   final VoidCallback? onClose;
 
+  bool get _extraFirst =>
+      section == SettingsSection.theme || section == SettingsSection.system;
+
   @override
   Widget build(BuildContext context) {
     final store = PreferencesScope.of(context);
@@ -388,10 +393,10 @@ class _SectionPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
             children: [
               if (section == SettingsSection.layout) const LayoutPresets(),
-              if (section == SettingsSection.theme)
+              if (_extraFirst)
                 ...?extra?.call(context, messages),
               ...settingPanels(settings),
-              if (section != SettingsSection.theme)
+              if (!_extraFirst)
                 ...?extra?.call(context, messages),
               if (modified.isNotEmpty)
                 Align(

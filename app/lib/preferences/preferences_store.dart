@@ -151,6 +151,33 @@ final class LocalPreferencesStore extends ChangeNotifier
     }
   }
 
+  // ── Layout ────────────────────────────────────────────────────────────
+
+  /// The preset the current Layout values match, or null for a custom one.
+  LayoutPreset? get layoutPreset {
+    for (final preset in layoutPresets) {
+      if (preset.values.entries.every(
+        (entry) => value(Settings.byId[entry.key]!) == entry.value,
+      )) {
+        return preset;
+      }
+    }
+    return null;
+  }
+
+  Future<void> applyLayoutPreset(LayoutPreset preset) {
+    for (final entry in preset.values.entries) {
+      final setting = Settings.byId[entry.key]!;
+      final valid = setting.read(entry.value);
+      if (valid == null || valid == setting.defaultValue) {
+        _values.remove(setting.id);
+      } else {
+        _values[setting.id] = valid;
+      }
+    }
+    return _commit();
+  }
+
   // ── Keymap ────────────────────────────────────────────────────────────
 
   Keymap get keymap => _keymap;

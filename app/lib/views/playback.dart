@@ -10,6 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../contracts/workbench.dart';
+import '../preferences/keymap.dart';
+import '../preferences/keymap_flutter.dart';
+import '../preferences/preferences_scope.dart';
 
 /// The rates a user can pick, in axis units per second. There is no default: the caller passes
 /// the one the user selected.
@@ -169,61 +172,67 @@ class PlaybackBar extends StatelessWidget {
       final start = extent.start.number ?? 0;
       final end = extent.end.number ?? 1;
       final units = extent.units == null ? '' : ' ${extent.units}';
-      return Row(
-        children: [
-          TextButton(
-            onPressed: !available
-                ? null
-                : reduceMotion
-                ? (controller.atEnd ? null : () => controller.step(stepWidth))
-                : controller.toggle,
-            child: Text(
-              reduceMotion
-                  ? 'Step coordinate'
-                  : controller.playing
-                  ? 'Pause'
-                  : 'Play',
-            ),
-          ),
-          if (!reduceMotion)
-            DropdownButton<double>(
-              value: controller.rate,
-              underline: const SizedBox.shrink(),
-              items: [
-                for (final rate in playbackRates)
-                  DropdownMenuItem(
-                    value: rate,
-                    child: Text(
-                      '${hundredths((rate * 100).round()).key}$units/s',
-                    ),
-                  ),
-              ],
-              onChanged: (rate) {
-                if (rate != null) controller.rate = rate;
-              },
-            ),
-          Expanded(
-            child: Semantics(
-              label: 'Coordinate',
-              value: controller.at.display,
-              child: Slider(
-                min: start,
-                max: end,
-                value: (controller.at.number ?? start).clamp(start, end),
-                onChangeStart: available
-                    ? (value) => _scrub(value, ScrubPhase.start)
-                    : null,
-                onChanged: available
-                    ? (value) => _scrub(value, ScrubPhase.move)
-                    : null,
-                onChangeEnd: available
-                    ? (value) => _scrub(value, ScrubPhase.end)
-                    : null,
+      return PlaybackShortcuts(
+        controller: controller,
+        scope: CommandScope.scrubber,
+        reduceMotion: reduceMotion,
+        stepWidth: stepWidth,
+        child: Row(
+          children: [
+            TextButton(
+              onPressed: !available
+                  ? null
+                  : reduceMotion
+                  ? (controller.atEnd ? null : () => controller.step(stepWidth))
+                  : controller.toggle,
+              child: Text(
+                reduceMotion
+                    ? 'Step coordinate'
+                    : controller.playing
+                    ? 'Pause'
+                    : 'Play',
               ),
             ),
-          ),
-          Text(controller.at.display),
-        ],
+            if (!reduceMotion)
+              DropdownButton<double>(
+                value: controller.rate,
+                underline: const SizedBox.shrink(),
+                items: [
+                  for (final rate in playbackRates)
+                    DropdownMenuItem(
+                      value: rate,
+                      child: Text(
+                        '${hundredths((rate * 100).round()).key}$units/s',
+                      ),
+                    ),
+                ],
+                onChanged: (rate) {
+                  if (rate != null) controller.rate = rate;
+                },
+              ),
+            Expanded(
+              child: Semantics(
+                label: 'Coordinate',
+                value: controller.at.display,
+                child: Slider(
+                  min: start,
+                  max: end,
+                  value: (controller.at.number ?? start).clamp(start, end),
+                  onChangeStart: available
+                      ? (value) => _scrub(value, ScrubPhase.start)
+                      : null,
+                  onChanged: available
+                      ? (value) => _scrub(value, ScrubPhase.move)
+                      : null,
+                  onChangeEnd: available
+                      ? (value) => _scrub(value, ScrubPhase.end)
+                      : null,
+                ),
+              ),
+            ),
+            Text(controller.at.display),
+          ],
+        ),
       );
     },
   );
@@ -238,5 +247,80 @@ class PlaybackBar extends StatelessWidget {
     controller.hold();
     controller.sync(coordinate);
     controller.onScrub(ScrubTo(coordinate, phase));
+  }
+}
+
+class _PlayIntent extends Intent {
+  const _PlayIntent();
+}
+
+/// The keymap's play command for [scope] (Space by default) while focus is inside [child]: play
+/// or pause, or with [reduceMotion] a step of [stepWidth]. Wrap the canvas with
+/// [CommandScope.canvas]; [PlaybackBar] wraps itself with [CommandScope.scrubber]. A focused text
+/// field keeps the key, so typing a space in the editor never plays.
+class PlaybackShortcuts extends StatelessWidget {
+  const PlaybackShortcuts({
+    super.key,
+    required this.controller,
+    required this.scope,
+    required this.reduceMotion,
+    required this.stepWidth,
+    required this.child,
+    this.keymap,
+  });
+
+  final PlaybackController controller;
+  final CommandScope scope;
+  final bool reduceMotion;
+  final double stepWidth;
+  final Widget child;
+
+  /// The bindings to use; by default the preferences' keymap, or the catalogue's defaults.
+  final Keymap? keymap;
+
+  static const commands = {
+    CommandScope.canvas: 'canvas.play',
+    CommandScope.scrubber: 'scrubber.play',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final bindings =
+        keymap ??
+        PreferencesScope.maybeOf(context)?.keymap ??
+        Keymap(desktopPlatform);
+    return Shortcuts(
+      shortcuts: shortcutsFor(bindings, {
+        commands[scope]!: const _PlayIntent(),
+      }, scope: scope),
+      child: Actions(actions: {_PlayIntent: _PlayAction(this)}, child: child),
+    );
+  }
+}
+
+class _PlayAction extends Action<_PlayIntent> {
+  _PlayAction(this.shortcuts);
+
+  final PlaybackShortcuts shortcuts;
+
+  @override
+  bool isEnabled(_PlayIntent intent) {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    final typing =
+        focused != null &&
+        (focused.widget is EditableText ||
+            focused.findAncestorWidgetOfExactType<EditableText>() != null);
+    return shortcuts.controller.available && !typing;
+  }
+
+  @override
+  Object? invoke(_PlayIntent intent) {
+    final controller = shortcuts.controller;
+    if (shortcuts.reduceMotion) {
+      if (!controller.atEnd) controller.step(shortcuts.stepWidth);
+    } else {
+      controller.toggle();
+    }
+    return null;
   }
 }

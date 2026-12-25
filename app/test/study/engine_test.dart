@@ -230,6 +230,39 @@ void main() {
     expect(check.affected, isEmpty);
   });
 
+  test('a clean draft is read as it is checked, so publishing it reads nothing new', () async {
+    final model = _model(_ball);
+    await engine.read(_request(1, model));
+    final draft = _ball.replaceFirst('10 - t', '12 - t');
+    await engine.validate(model, (
+      base: 1,
+      generation: 2,
+      source: draft,
+      diagnostics: const [],
+    ));
+    await engine.speculation;
+    final sent = engine.requests;
+    final frame = await engine.read(_request(2, _model(draft, id: 2)));
+    expect(engine.requests, sent);
+    expect(frame.readings['height']!.display, '10');
+    expect(frame.marks.single.positions, {'x': 2.0, 'y': 10.0});
+    expect(frame.diagnostics, isEmpty);
+  });
+
+  test('a broken draft is not read ahead', () async {
+    final model = _model(_ball);
+    await engine.read(_request(1, model));
+    final sent = engine.requests;
+    await engine.validate(model, (
+      base: 1,
+      generation: 2,
+      source: _ball.replaceFirst('10 - t', '10 - '),
+      diagnostics: const [],
+    ));
+    await engine.speculation;
+    expect(engine.requests, sent + 1);
+  });
+
   test('the budget ends a read as unfinished, not as a value', () async {
     engine.budget = 100;
     const source = 'count() {\n    [0ₜ ⇒] : count(t - 1ₜ) + 1,\n}\n';

@@ -26,12 +26,14 @@ class WorkbenchScreen extends StatefulWidget {
     required this.palette,
     required this.preferences,
     required this.intake,
+    required this.trail,
     this.module,
   });
 
   final OrbitTheme palette;
   final PreferencesStore preferences;
   final IntakeService intake;
+  final TrailStore trail;
   final String? module;
 
   @override
@@ -51,7 +53,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
   final _studyControl = FocusNode(debugLabel: 'Study menu');
   final _viewAnchor = GlobalKey();
   final _trailScroll = ScrollController();
-  final _trailStore = TemporaryTrailStore();
   ShellBridgeEngine? _engine;
   WorkbenchController? _controller;
   StreamSubscription<WorkbenchState>? _subscription;
@@ -108,7 +109,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
       }
       final controller = await WorkbenchController.open(
         engine: pending,
-        trail: _trailStore,
+        trail: widget.trail,
         initial: site?.initial ?? initialStudy,
         initialLabel: site == null
             ? 'Opened study'
@@ -171,16 +172,18 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
       _ => <String>[],
     };
     if (!_bounded(context.model.source) || queries.isEmpty) {
-      if (mounted)
+      if (mounted) {
         setState(() => _traceResult = (paths: const [], gaps: const {}));
+      }
       return;
     }
     try {
       final result = await _engine!.trace(context, queries, [
         for (var step = 0; step <= _lastStep; step += 5) coordinateAt(step),
       ]);
-      if (mounted && ticket == _traceTicket)
+      if (mounted && ticket == _traceTicket) {
         setState(() => _traceResult = result);
+      }
     } on Object catch (error) {
       if (mounted && ticket == _traceTicket) {
         setState(() {

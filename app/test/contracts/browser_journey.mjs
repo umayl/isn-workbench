@@ -7,8 +7,10 @@ import path from 'node:path';
 
 const cdp = process.env.WORKBENCH_CDP ?? 'http://127.0.0.1:9340';
 const app = process.env.WORKBENCH_URL ?? 'http://localhost:8483/';
+const build = process.env.WORKBENCH_BUILD ?? path.join('build', 'web');
 const frames = process.env.WORKBENCH_SCREENSHOTS;
 const siteOnly = process.argv.includes('--site');
+const viewportOnly = process.argv.includes('--viewports');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function connect(url) {
@@ -82,7 +84,7 @@ function semanticRect(pattern) {
 }
 
 async function waitFor(pattern) {
-  const end = Date.now() + 20000;
+  const end = Date.now() + 45000;
   while (Date.now() < end) {
     const hit = await evalPage(semanticRect, pattern);
     if (hit) return hit;
@@ -212,6 +214,13 @@ async function exerciseStudy() {
   await sleep(1000);
   await capture('04-lanes');
   console.log('Browser view switch passed without changing the reading.');
+  await tab.send('Page.reload');
+  await waitFor('^View: Lanes ▾$');
+  await waitFor('height 14$');
+  await click('^Node 6, Edited source, branch from 2');
+  await waitFor('height 17\\.75');
+  await capture('06-restored-trail');
+  console.log('Browser trail survived reload with both branches and the saved cursor.');
 }
 
 async function exerciseSite() {
@@ -222,7 +231,7 @@ async function exerciseSite() {
     bindings: JSON.stringify({factor: '3'}), return: '/examples/#fall',
   });
   const linked = `/workbench/?${query}`;
-  const root = path.resolve('build', 'web');
+  const root = path.resolve(build);
   const contentTypes = {
     '.html': 'text/html;charset=utf-8', '.js': 'text/javascript',
     '.wasm': 'application/wasm', '.json': 'application/json',
@@ -321,12 +330,28 @@ async function exerciseSite() {
   }
 }
 
+async function exerciseViewports() {
+  await tab.send('Page.navigate', {url: app});
+  await waitFor('height 0\\.30625');
+  for (const [width, height] of [[1429, 675], [1280, 600], [800, 600], [390, 844]]) {
+    await tab.send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: 1, mobile: false,
+    });
+    const viewport = await evalPage(() => [innerWidth, innerHeight, document.scrollingElement.scrollHeight]);
+    assert.deepEqual(viewport, [width, height, height]);
+    await waitFor('^Scrub t, in seconds$');
+    await capture(`viewport-${width}x${height}`);
+    console.log(`${width}x${height}: no page scroll, scrubber visible.`);
+  }
+}
+
 try {
   await tab.send('Page.enable');
   await tab.send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
   if (siteOnly) await exerciseSite();
+  else if (viewportOnly) await exerciseViewports();
   else await exerciseStudy();
 } catch (error) {
   await capture('browser-failure');

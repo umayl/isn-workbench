@@ -276,33 +276,6 @@ final class SupersededRead implements Exception {
   const SupersededRead();
 }
 
-final class TemporaryTrailStore implements TrailStore {
-  final _graphs = <StudyId, TrailGraph>{};
-
-  @override
-  Future<TrailGraph?> restore(StudyId study) async => _graphs[study];
-
-  @override
-  Future<void> append(StudyId study, TrailNode node) async {
-    final current = _graphs[study];
-    if (node.parent != current?.cursor ||
-        current?.nodes.containsKey(node.id) == true) {
-      throw StateError('Trail append must extend the cursor');
-    }
-    _graphs[study] = (
-      cursor: node.id,
-      nodes: Map.unmodifiable({...?current?.nodes, node.id: node}),
-    );
-  }
-
-  @override
-  Future<void> moveCursor(StudyId study, TrailId node) async {
-    final graph = _graphs[study]!;
-    if (!graph.nodes.containsKey(node)) throw StateError('Unknown trail node');
-    _graphs[study] = (cursor: node, nodes: graph.nodes);
-  }
-}
-
 final class TemporaryPreferences implements PreferencesStore {
   WorkbenchPreferences _current = (
     theme: const BuiltInTheme(BuiltInScheme.dark),

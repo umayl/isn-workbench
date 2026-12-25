@@ -173,8 +173,7 @@ final class CoreIntakeService implements IntakeService {
     ImportArtifact artifact,
   ) {
     final source = artifact.source;
-    if (imports.any((a) => sameSource(a.source, source)))
-      return (imports, null);
+    if (imports.any((a) => sameSource(a.source, source))) return (imports, null);
     if (source is PinnedRepositoryFile) {
       for (final (i, existing) in imports.indexed) {
         if (existing.source case final PinnedRepositoryFile old
@@ -229,9 +228,7 @@ final class CoreIntakeService implements IntakeService {
       solverDocument,
       request.solver.content,
     );
-    if (outline.diagnostics.any(
-      (d) => d.severity == DiagnosticSeverity.error,
-    )) {
+    if (outline.diagnostics.any((d) => d.severity == DiagnosticSeverity.error)) {
       throw IntakeIssue(
         IntakeProblem.unreadable,
         '$solverDocument has errors: '
@@ -306,10 +303,7 @@ final class CoreIntakeService implements IntakeService {
     final view = context.view;
     final used = {
       for (final name in [orbitRadius, orbitTurn])
-        if (RegExp(
-          '(?<![\\w])$name(?![\\w])',
-          unicode: true,
-        ).hasMatch(view.source))
+        if (RegExp('(?<![\\w])$name(?![\\w])', unicode: true).hasMatch(view.source))
           name,
     };
     if (used.isEmpty) return null;
@@ -330,8 +324,7 @@ final class CoreIntakeService implements IntakeService {
       context: context,
       document: document,
       unbound: unbound,
-      members:
-          members ??
+      members: members ??
           [
             for (final s in own.streams)
               if (s.params.isEmpty) s.name,
@@ -356,10 +349,10 @@ final class CoreIntakeService implements IntakeService {
       studyDocument(model),
       model.source,
     )).streams.map((s) => s.name).toSet();
-    final mentioned = RegExp(
-      r'[^\W\d][\w]*',
-      unicode: true,
-    ).allMatches(model.source).map((m) => m[0]!).toSet();
+    final mentioned = RegExp(r'[^\W\d][\w]*', unicode: true)
+        .allMatches(model.source)
+        .map((m) => m[0]!)
+        .toSet();
     return [
       for (final name in defined)
         if (!own.contains(name) && mentioned.contains(name)) name,
@@ -368,9 +361,7 @@ final class CoreIntakeService implements IntakeService {
 
   /// Resolves every entry of [manifest] to its exact pinned contents, in layer order.
   Future<List<ImportArtifact>> resolveManifest(Manifest manifest) async {
-    if (manifest.diagnostics.any(
-      (d) => d.severity == DiagnosticSeverity.error,
-    )) {
+    if (manifest.diagnostics.any((d) => d.severity == DiagnosticSeverity.error)) {
       throw IntakeIssue(
         IntakeProblem.unreadable,
         '${manifest.document}: ${manifest.diagnostics.first.message}',

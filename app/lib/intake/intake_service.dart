@@ -173,8 +173,9 @@ final class CoreIntakeService implements IntakeService {
     ImportArtifact artifact,
   ) {
     final source = artifact.source;
-    if (imports.any((a) => sameSource(a.source, source)))
+    if (imports.any((a) => sameSource(a.source, source))) {
       return (imports, null);
+    }
     if (source is PinnedRepositoryFile) {
       for (final (i, existing) in imports.indexed) {
         if (existing.source case final PinnedRepositoryFile old
@@ -209,6 +210,9 @@ final class CoreIntakeService implements IntakeService {
     }
   }
 
+  /// Previews swapping the call's solver for [SolveRequest.stream] of [SolveRequest.solver] (by
+  /// default the stream named like the call's callee). Inputs carry over by name; nothing is
+  /// defaulted or chosen for the user.
   @override
   Future<SolverPreview> previewSolver(SolveRequest request) async {
     final context = request.context;
@@ -238,16 +242,23 @@ final class CoreIntakeService implements IntakeService {
         '${outline.diagnostics.firstWhere((d) => d.severity == DiagnosticSeverity.error).message}',
       );
     }
-    final solver = chooseSolverStream(
+    final callee = source.substring(call.callee.start, call.callee.end);
+    final solver = solverStream(
       outline.streams,
-      source.substring(call.callee.start, call.callee.end),
+      request.stream ?? callee,
       solverDocument,
     );
+    final program = await LayeredProgram.compose(respond, modelLayers(model));
+    final definition = program.streams.values
+        .expand((streams) => streams)
+        .where((s) => s.name == callee)
+        .lastOrNull;
     final proposed = proposeSolverSource(
       source,
       call,
-      solver,
-      stepWidth: _stepWidth(request.arguments),
+      solver: solver,
+      calleeInputs: definition?.params.map((p) => p.name).toList(),
+      arguments: request.arguments,
     );
     final imports =
         model.imports.any((a) => sameSource(a.source, request.solver.source))
@@ -280,14 +291,6 @@ final class CoreIntakeService implements IntakeService {
       after: next,
       diagnostics: next.diagnostics,
     );
-  }
-
-  /// The first named argument as the solver writer's `name = expression`; an empty name
-  /// passes the bare expression, which the writer rejects as unnamed.
-  static String? _stepWidth(Map<String, String> arguments) {
-    if (arguments.isEmpty) return null;
-    final MapEntry(:key, :value) = arguments.entries.first;
-    return key.isEmpty ? value : '$key = $value';
   }
 
   /// The Orbit binding offer (§73 Q1) for what [context] displays, or `null` when there is none.

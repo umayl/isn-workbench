@@ -39,7 +39,7 @@ decay() {
 level: euler(decay, 1, 1/4, 0ₜ)
 ''';
 
-Matcher _issue(IntakeProblem problem) =>
+TypeMatcher<IntakeIssue> _issue(IntakeProblem problem) =>
     isA<IntakeIssue>().having((i) => i.problem, 'problem', problem);
 
 Future<String> _read(
@@ -349,12 +349,26 @@ void main() {
       );
     });
 
+    // Stand-in for the contract's SolveRequest `stream` and `arguments`; becomes previewSolver.
+    Future<SolverPreview> preview(
+      String? stream, {
+      TrailContext? on,
+      SourceRange? at,
+      Map<String, String> arguments = const {},
+    }) => service.previewSolver((
+      context: on ?? context,
+      call: at ?? call,
+      solver: midpoint,
+      stream: stream,
+      arguments: arguments,
+    ));
+
     test('swaps the solver and reads both at the same coordinate', () async {
       final preview = await service.previewSolver((
         context: context,
         call: call,
         solver: midpoint,
-        stream: null,
+        stream: 'midpoint',
         arguments: const {},
       ));
       expect(
@@ -370,41 +384,85 @@ void main() {
       expect(context.model.source, _study);
     });
 
-    test('writes a step width only where the user names it', () async {
-      final preview = await service.previewSolver((
-        context: context,
-        call: call,
-        solver: midpoint,
-        stream: null,
-        arguments: const {'h': '1/2'},
-      ));
-      expect(preview.proposedSource, contains('midpoint(decay, 1, 1/2, 0ₜ)'));
+    test('an input the user names replaces what the call writes', () async {
+      expect(
+        (await preview('midpoint', arguments: {'h': '1/2'})).proposedSource,
+        contains('midpoint(decay, 1, 1/2, 0ₜ)'),
+      );
       await expectLater(
-        service.previewSolver((
-          context: context,
-          call: call,
-          solver: midpoint,
-          stream: null,
-          arguments: const {'': '1/2'},
-        )),
+        preview('midpoint', arguments: {'k': '1/2'}),
+        throwsA(_issue(IntakeProblem.missingArgument)),
+      );
+      await expectLater(
+        preview('midpoint', arguments: {'h': ' '}),
         throwsA(_issue(IntakeProblem.missingArgument)),
       );
     });
 
-    test('never fills an input the call does not write', () async {
-      const short =
-          'decay() {\n    [⇒] : -t/2,\n}\nlevel: euler(decay, 1, 0ₜ)\n';
-      final start = short.indexOf('euler(');
+    test('the stream is named, never chosen', () async {
       await expectLater(
-        service.previewSolver((
-          context: contextOf(short, imports: context.model.imports),
-          call: (document: 'study:1', start: start, end: short.length - 1),
-          solver: midpoint,
-          stream: null,
-          arguments: const {},
-        )),
-        throwsA(_issue(IntakeProblem.missingArgument)),
+        preview('rk4'),
+        throwsA(
+          _issue(IntakeProblem.wrongKind).having(
+            (i) => i.message,
+            'message',
+            contains('`midpoint`'),
+          ),
+        ),
       );
+    });
+
+    test('written inputs carry over by name, and nothing is defaulted', () async {
+      const local =
+          'decay() {\n    [⇒] : -t/2,\n}\nstep(f, y, aₜ) {\n    [aₜ ⇒] : y,\n}\n'
+          'level: step(decay, 1, 0ₜ)\n';
+      final on = contextOf(local, imports: context.model.imports);
+      final start = local.indexOf('step(decay');
+      final at = (document: 'study:1', start: start, end: local.length - 1);
+      await expectLater(
+        preview('midpoint', on: on, at: at),
+        throwsA(
+          _issue(IntakeProblem.missingArgument).having(
+            (i) => i.message,
+            'message',
+            contains('`h`'),
+          ),
+        ),
+      );
+      final swapped = await preview('midpoint', on: on, at: at, arguments: {'h': '1/4'});
+      expect(swapped.proposedSource, endsWith('level: midpoint(decay, 1, 1/4, 0ₜ)\n'));
+    });
+
+    test('a written input the new solver has no place for is refused', () async {
+      const local =
+          'decay() {\n    [⇒] : -t/2,\n}\njump(f, y, k, h, aₜ) {\n    [aₜ ⇒] : y,\n}\n'
+          'level: jump(decay, 1, 2, 1/4, 0ₜ)\n';
+      final start = local.indexOf('jump(decay');
+      await expectLater(
+        preview(
+          'midpoint',
+          on: contextOf(local, imports: context.model.imports),
+          at: (document: 'study:1', start: start, end: local.length - 1),
+        ),
+        throwsA(_issue(IntakeProblem.wrongKind)),
+      );
+    });
+
+    test('without a stream, only the callee\'s own name is taken', () async {
+      // The call names `euler`, which midpoint.isn does not define.
+      await expectLater(
+        preview(null),
+        throwsA(_issue(IntakeProblem.wrongKind)),
+      );
+      final preview2 = await service.previewSolver((
+        context: context,
+        call: call,
+        solver: context.model.imports.single,
+        stream: null,
+        arguments: const {'h': '1/8'},
+      ));
+      expect(preview2.proposedSource, contains('euler(decay, 1, 1/8, 0ₜ)'));
+      expect(preview2.diagnostics, preview2.after.diagnostics);
     });
   });
 

@@ -110,6 +110,36 @@ void main() {
     });
   });
 
+  group('symbol spelling', () {
+    TextEditingValue at(String text, [int? caret]) => TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: caret ?? text.length),
+    );
+
+    test('a typed => and * become ⇒ and ·, a backspace gives them back', () {
+      final f = SymbolSpellingFormatter();
+      final arrow = f.formatEditUpdate(at('[0ₜ ='), at('[0ₜ =>'));
+      expect(arrow.text, '[0ₜ ⇒');
+      expect(arrow.selection.baseOffset, 5);
+      expect(f.formatEditUpdate(arrow, at('[0ₜ ')).text, '[0ₜ =>');
+
+      final times = f.formatEditUpdate(at('a b', 1), at('a* b', 2));
+      expect(times.text, 'a· b');
+      expect(times.selection.baseOffset, 2);
+      final back = f.formatEditUpdate(times, at('a b', 1));
+      expect((back.text, back.selection.baseOffset), ('a* b', 2));
+    });
+
+    test('comments, pastes and later backspaces are left alone', () {
+      final f = SymbolSpellingFormatter();
+      expect(f.formatEditUpdate(at('// a='), at('// a=>')).text, '// a=>');
+      expect(f.formatEditUpdate(at('a'), at('a*b*')).text, 'a*b*');
+      final times = f.formatEditUpdate(at('a'), at('a*'));
+      final typed = f.formatEditUpdate(times, at('a·b'));
+      expect(f.formatEditUpdate(typed, at('a·')).text, 'a·');
+    });
+  });
+
   group('quick fixes', () {
     // Spans as the pinned core reports them.
     test('juxtaposition becomes a tight product', () {

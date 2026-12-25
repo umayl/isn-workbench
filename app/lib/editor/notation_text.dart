@@ -1,4 +1,3 @@
-
 import 'package:flutter/widgets.dart';
 
 /// Preserve the source and its monospace advances, including in selections.

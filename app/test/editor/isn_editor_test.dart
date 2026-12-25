@@ -266,6 +266,40 @@ void main() {
     expect(h.sent.last, 'y: a/2·v\n');
   });
 
+  testWidgets('Ctrl+. applies the core\'s fix for a hint as an edit', (
+    tester,
+  ) async {
+    final h = _Harness();
+    const source = 'y: [0ₜ ⇒ ∞ₜ] : 1\n';
+    h.displayed.value = _revision(1, source);
+    h.draft.value = _draft(
+      source,
+      diagnostics: [
+        (
+          severity: DiagnosticSeverity.hint,
+          code: 'long-form',
+          message: 'the end is already open',
+          range: (document: 'draft', start: 6, end: 11),
+          fixes: const [
+            (
+              title: 'Write [0ₜ ⇒]',
+              range: (document: 'draft', start: 6, end: 11),
+              replacement: ' ⇒',
+            ),
+          ],
+        ),
+      ],
+    );
+    await h.pump(tester);
+    _select(tester, 9);
+    await tester.pump();
+    await _key(tester, LogicalKeyboardKey.period, control: true);
+    expect(find.text('Write [0ₜ ⇒]'), findsOneWidget);
+    await _key(tester, LogicalKeyboardKey.enter);
+    expect(h.editor.text, 'y: [0ₜ ⇒] : 1\n');
+    expect(h.sent.last, 'y: [0ₜ ⇒] : 1\n');
+  });
+
   testWidgets('Restore revision brings back the displayed source', (
     tester,
   ) async {

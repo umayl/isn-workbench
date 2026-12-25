@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/editor/isn_lexer.dart';
 import 'package:isn_workbench/editor/notation_style.dart';
+import 'package:isn_workbench/editor/program_export.dart';
 import 'package:isn_workbench/editor/quick_fixes.dart';
 import 'package:isn_workbench/editor/source_semantics.dart';
 
@@ -141,6 +144,22 @@ void main() {
     });
   });
 
+  group('program export', () {
+    test('writes the source verbatim as UTF-8 .isn', () {
+      const source = '\uFEFFh() {\r\n\t[0_t => 5ₜ] : 2*t·3,\n}';
+      final file = exportProgram((
+        study: 'orbit/../a:b',
+        id: 3,
+        source: source,
+        inputs: const {},
+        imports: const [],
+      ));
+      expect(file.name, 'orbit-..-a-b.isn');
+      expect(file.bytes, utf8.encode(source));
+      expect(file.bytes.take(3), [0xEF, 0xBB, 0xBF]);
+    });
+  });
+
   group('quick fixes', () {
     // Spans as the pinned core reports them.
     test('juxtaposition becomes a tight product', () {
@@ -181,6 +200,47 @@ void main() {
         source.replaceRange(fix.start, fix.end, fix.replacement),
         '[xₜ] : 1',
       );
+    });
+
+    test('the core\'s fixes come first; a hint gets no invented fix', () {
+      const source = 'y: a b';
+      final core = (
+        severity: DiagnosticSeverity.error,
+        code: 'juxtaposition',
+        message: 'two values',
+        range: null,
+        fixes: const <DiagnosticFix>[
+          (
+            title: 'Write a·b',
+            range: (document: 'draft', start: 3, end: 6),
+            replacement: 'a·b',
+          ),
+          (
+            title: 'Elsewhere',
+            range: (document: 'other', start: 0, end: 1),
+            replacement: 'x',
+          ),
+        ],
+      );
+      bool inDraft(SourceRange r) => r.document == 'draft';
+      expect(
+        diagnosticFixes(source, core, (3, 6), inDraft).map((f) => f.title),
+        ['Write a·b'],
+      );
+      expect(
+        diagnosticFixes(source, _diagnostic('juxtaposition'), (3, 6), inDraft)
+            .single
+            .replacement,
+        'a·b',
+      );
+      final hint = (
+        severity: DiagnosticSeverity.hint,
+        code: 'juxtaposition',
+        message: 'hint',
+        range: null,
+        fixes: const <DiagnosticFix>[],
+      );
+      expect(diagnosticFixes(source, hint, (3, 6), inDraft), isEmpty);
     });
 
     test('nothing without a usable range or a known code', () {

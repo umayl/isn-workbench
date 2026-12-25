@@ -111,6 +111,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
         engine: pending,
         trail: widget.trail,
         initial: site?.initial ?? initialStudy,
+        intake: widget.intake,
         initialLabel: site == null
             ? 'Opened study'
             : 'Opened ${site.title} @ ${site.revision.substring(0, 12)}',
@@ -968,12 +969,20 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
               TextButton(
                 onPressed: () async {
                   try {
-                    await widget.intake.previewImport((
+                    final preview = await widget.intake.previewImport((
                       destination: target,
                       repositoryLink: Uri.tryParse(input.text),
                       localFile: null,
                       target: null,
                     ), state.displayed);
+                    final error = preview.diagnostics
+                        .where((d) => d.severity == DiagnosticSeverity.error)
+                        .firstOrNull;
+                    if (error != null) {
+                      if (mounted) setState(() => _problem = error.message);
+                    } else if (preview.base != null) {
+                      await _send(ApplyImport(preview));
+                    }
                   } on Object catch (error) {
                     if (mounted) setState(() => _problem = '$error');
                   }

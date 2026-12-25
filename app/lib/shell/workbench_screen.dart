@@ -363,7 +363,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                           ? Center(
                               child: Text(
                                 _opening
-                                    ? 'Opening the studyâ€¦'
+                                    ? 'Opening the study…'
                                     : 'Study unavailable',
                               ),
                             )
@@ -396,7 +396,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         menuChildren: [
           _menu('ISN source', _StudyCommand.source),
           _menu('Draw this differently', _StudyCommand.views),
-          _menu('Importâ€¦', _StudyCommand.intake),
+          _menu('Import…', _StudyCommand.intake),
           _menu('Search actions', _StudyCommand.search),
           _menu('Undo model edit', _StudyCommand.undo),
           if (_exampleLink != null)
@@ -406,7 +406,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           focusNode: _studyControl,
           onPressed: menu.isOpen ? menu.close : menu.open,
           child: Text(
-            'Study: ${_siteStudy?.title ?? 'Falling ball'} â–¾',
+            'Study: ${_siteStudy?.title ?? 'Falling ball'} ▾',
             style: const TextStyle(fontStyle: FontStyle.italic),
           ),
         ),
@@ -513,7 +513,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           .firstOrNull;
       final previewNotice = state.preview == null
           ? null
-          : 'Previewing ${state.preview!.label.replaceFirst('View: ', '')} Â· readings unchanged';
+          : 'Previewing ${state.preview!.label.replaceFirst('View: ', '')} · readings unchanged';
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -530,7 +530,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                 TextButton(
                   key: _viewAnchor,
                   onPressed: () => _viewMenu(context, null),
-                  child: Text('${state.displayed.view.label} â–¾'),
+                  child: Text('${state.displayed.view.label} ▾'),
                 ),
               ],
             ),
@@ -587,7 +587,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                 if (state.orbitOffer case final offer?)
                   TextButton(
                     onPressed: () => _inspectOrbitOffer(offer),
-                    child: const Text('Review proposed Orbit bindingsâ€¦'),
+                    child: const Text('Review proposed Orbit bindings…'),
                   ),
               ],
             ),
@@ -658,7 +658,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                   ),
                 if (box.maxWidth >= 580)
                   Text(
-                    _reduceMotion ? '0â€“3 s' : '0â€“3 s Â· up to 1 s/s',
+                    _reduceMotion ? '0–3 s' : '0–3 s · up to 1 s/s',
                     style: TextStyle(color: _palette.secondary),
                   ),
                 Expanded(child: _scrubber(step)),
@@ -896,8 +896,8 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                       const Text('Keyboard'),
                       const Text(
                         'Scrub: arrows, Page Up/Down, Home/End\n'
-                        'Canvas: Space to play, +/âˆ’ to zoom, Shift+F10 for actions\n'
-                        'Search actions: Ctrl/âŒ˜+K',
+                        'Canvas: Space to play, +/− to zoom, Shift+F10 for actions\n'
+                        'Search actions: Ctrl/⌘+K',
                       ),
                     ],
                   ),
@@ -928,7 +928,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
               ('ISN source', _StudyCommand.source),
               ('Draw this differently', _StudyCommand.views),
               ('Undo model edit', _StudyCommand.undo),
-              ('Importâ€¦', _StudyCommand.intake),
+              ('Import…', _StudyCommand.intake),
             ])
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(context, command),

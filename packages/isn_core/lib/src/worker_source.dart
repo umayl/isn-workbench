@@ -1,0 +1,58 @@
+/// The Web Worker that holds the WebAssembly core. It is started from this text, so a host serves
+/// only `isn_bridge.wasm`.
+///
+/// The first message names the module's URL and is answered with `{ready}` or `{error}`. Every
+/// later message is a request, answered with the status and text of `isn_respond`. A trap, such
+/// as the browser's stack running out, leaves the instance where it stopped, so the worker answers
+/// with the trap and starts a fresh instance from the compiled module.
+const workerSource = r'''
+'use strict';
+const FAILED = 101;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+let module;
+let core;
+
+function start() {
+  core = new WebAssembly.Instance(module, {}).exports;
+}
+
+function respond(request) {
+  const bytes = encoder.encode(request);
+  const at = core.isn_alloc(bytes.length);
+  new Uint8Array(core.memory.buffer, at, bytes.length).set(bytes);
+  const slots = core.isn_alloc(8);
+  const status = core.isn_respond(at, bytes.length, slots, slots + 4);
+  const words = new DataView(core.memory.buffer);
+  const out = words.getUint32(slots, true);
+  const length = words.getUint32(slots + 4, true);
+  const text = decoder.decode(new Uint8Array(core.memory.buffer, out, length));
+  core.isn_free(out, length);
+  core.isn_free(slots, 8);
+  core.isn_free(at, bytes.length);
+  return {status, text};
+}
+
+onmessage = async ({data}) => {
+  if (data.module !== undefined) {
+    try {
+      const response = await fetch(data.module);
+      if (!response.ok) throw new Error(`${data.module}: ${response.status} ${response.statusText}`);
+      module = await WebAssembly.compile(await response.arrayBuffer());
+      start();
+      postMessage({ready: true});
+    } catch (error) {
+      postMessage({error: String(error)});
+    }
+    return;
+  }
+  let answer;
+  try {
+    answer = respond(data.request);
+  } catch (error) {
+    start();
+    answer = {status: FAILED, text: String(error)};
+  }
+  postMessage(answer);
+};
+''';

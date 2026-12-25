@@ -250,8 +250,10 @@ class PlaybackBar extends StatelessWidget {
   }
 }
 
-class _PlayIntent extends Intent {
-  const _PlayIntent();
+/// The play command: play or pause, or step with reduced motion. [PlaybackShortcuts] handles it
+/// for its subtree; the canvas navigator invokes it for a tap of Space.
+class PlayIntent extends Intent {
+  const PlayIntent();
 }
 
 /// The keymap's play command for [scope] (Space by default) while focus is inside [child]: play
@@ -291,20 +293,20 @@ class PlaybackShortcuts extends StatelessWidget {
         Keymap(desktopPlatform);
     return Shortcuts(
       shortcuts: shortcutsFor(bindings, {
-        commands[scope]!: const _PlayIntent(),
+        commands[scope]!: const PlayIntent(),
       }, scope: scope),
-      child: Actions(actions: {_PlayIntent: _PlayAction(this)}, child: child),
+      child: Actions(actions: {PlayIntent: _PlayAction(this)}, child: child),
     );
   }
 }
 
-class _PlayAction extends Action<_PlayIntent> {
+class _PlayAction extends Action<PlayIntent> {
   _PlayAction(this.shortcuts);
 
   final PlaybackShortcuts shortcuts;
 
   @override
-  bool isEnabled(_PlayIntent intent) {
+  bool isEnabled(PlayIntent intent) {
     final focused = FocusManager.instance.primaryFocus?.context;
     final typing =
         focused != null &&
@@ -314,7 +316,7 @@ class _PlayAction extends Action<_PlayIntent> {
   }
 
   @override
-  Object? invoke(_PlayIntent intent) {
+  Object? invoke(PlayIntent intent) {
     final controller = shortcuts.controller;
     if (shortcuts.reduceMotion) {
       if (!controller.atEnd) controller.step(shortcuts.stepWidth);

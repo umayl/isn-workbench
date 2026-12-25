@@ -1,8 +1,10 @@
-// How deep the README's recursive examples read in the browser before its stack runs out.
+// How deep the README's recursive examples read in the browser before its stack runs out, and how
+// long a sum the core reads there before the module's own stack, in its memory, runs out.
 //
 // Not a check: it prints, for each example, the deepest read that still answers and the first that
-// fails, with what it failed with. On the desktop the core grows its own stack, so there is no such
-// edge to find. Run it with `dart test -p chrome -t probe --run-skipped`.
+// fails, with what it failed with. On the desktop the reader grows its own stack, so the recursions
+// have no such edge there. A long sum has one, but there it ends the process, so a test cannot find
+// it. Run it with `dart test -p chrome -t probe --run-skipped`.
 @TestOn('browser')
 @Tags(['probe'])
 library;
@@ -76,6 +78,10 @@ final examples = <String, Example>{
       'budget': n,
     },
     kind: 'unfinished',
+  ),
+  'a sum of n terms, 0 + 1 + … + (n - 1)': (
+    request: (n) => {'source': '', 'query': List.generate(n, (k) => '$k').join(' + '), 'at': '0'},
+    kind: 'value',
   ),
 };
 

@@ -132,10 +132,18 @@ class SourceController extends TextEditingController {
       }
       var runStyle = _tokenStyle(source, t, s);
       final severity = _severityAt(marks, start);
-      if (severity != null) {
+      if (severity == DiagnosticSeverity.hint) {
+        // A hint's rewrite changes no reading: the text it would simplify
+        // is faded rather than underlined.
+        runStyle = runStyle.copyWith(
+          color: (runStyle.color ?? _theme.ink).withValues(alpha: 0.5),
+        );
+      } else if (severity != null) {
         runStyle = runStyle.copyWith(
           decoration: TextDecoration.underline,
-          decorationStyle: TextDecorationStyle.wavy,
+          decorationStyle: severity == DiagnosticSeverity.info
+              ? TextDecorationStyle.dotted
+              : TextDecorationStyle.wavy,
           decorationColor: _severityColor(severity),
           decorationThickness: 1.6,
         );

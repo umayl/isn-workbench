@@ -339,6 +339,39 @@ void main() {
     expect(underlined.join(), 'a b');
   });
 
+  testWidgets('a hint fades its text instead of underlining it', (
+    tester,
+  ) async {
+    final h = _Harness();
+    const source = 'y: [0ₜ ⇒ ∞ₜ] : 1\n';
+    h.draft.value = _draft(
+      source,
+      diagnostics: [
+        (
+          severity: DiagnosticSeverity.hint,
+          code: 'long-form',
+          message: 'write [0ₜ ⇒]',
+          range: (document: 'draft', start: 9, end: 11),
+        ),
+      ],
+    );
+    await h.pump(tester);
+    final controller = _field(tester).controller as SourceController;
+    final span = controller.buildTextSpan(
+      context: tester.element(find.byType(IsnEditor)),
+      withComposing: false,
+    );
+    final faded = <String>[];
+    span.visitChildren((child) {
+      if (child is TextSpan) {
+        expect(child.style?.decoration, isNot(TextDecoration.underline));
+        if ((child.style?.color?.a ?? 1) < 0.9) faded.add(child.text!);
+      }
+      return true;
+    });
+    expect(faded.join(), source.substring(9, 11));
+  });
+
   test('suggestions write README notation', () {
     const source = 'r: 10\nh() {\n\t[⇒] : r\n}';
     final offered = suggestions(source, caret: source.length);

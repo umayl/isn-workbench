@@ -16,6 +16,7 @@ export 'study/composition.dart'
         modelDocument,
         viewDocument;
 export 'study/engine.dart';
+export 'study/playback.dart';
 export 'study/reading_notation.dart';
 
 // This study's declared domain and bounds; see app/README.md.

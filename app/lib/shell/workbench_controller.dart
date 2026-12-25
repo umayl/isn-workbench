@@ -9,6 +9,7 @@ final class WorkbenchController implements WorkbenchSession {
     this._editPause,
     this._trail,
     this._displayed,
+    this._intake,
   ) : _selected = _displayed.coordinate,
       _draft = (
         base: _displayed.model.id,
@@ -24,6 +25,7 @@ final class WorkbenchController implements WorkbenchSession {
     required StudyEngine engine,
     required TrailStore trail,
     required TrailContext initial,
+    IntakeService? intake,
     String initialLabel = 'Opened study',
     Duration editPause = const Duration(milliseconds: 250),
   }) async {
@@ -51,6 +53,7 @@ final class WorkbenchController implements WorkbenchSession {
       editPause,
       graph,
       context,
+      intake,
     );
     controller._frame = await controller._read(context);
     return controller;
@@ -59,6 +62,7 @@ final class WorkbenchController implements WorkbenchSession {
   final StudyEngine _engine;
   final TrailStore _store;
   final Duration _editPause;
+  final IntakeService? _intake;
   final _changes = StreamController<WorkbenchState>.broadcast();
   Future<void> _writes = Future.value();
   TrailGraph _trail;
@@ -113,9 +117,8 @@ final class WorkbenchController implements WorkbenchSession {
       PreviewView(:final view) => _write(() => _previewView(view)),
       ChooseView(:final view) => _write(() => _chooseView(view)),
       AcceptOrbitBindings(:final offer) => _write(() => _acceptOrbit(offer)),
-      _ => Future.error(
-        UnsupportedError('No handler for ${action.runtimeType}'),
-      ),
+      ApplyImport(:final preview) => _write(() => _applyImport(preview)),
+      ApplySolver(:final preview) => _write(() => _applySolver(preview)),
     };
   }
 
@@ -202,6 +205,99 @@ final class WorkbenchController implements WorkbenchSession {
     );
     _previewFrame = await _read(context);
     _emit();
+    final intake = _intake;
+    if (intake == null || _preview != view) return;
+    final offer = await intake.offerOrbit(context, seen: [_previewFrame!]);
+    if (_closed || _preview != view || _displayed.model != context.model) {
+      return;
+    }
+    _orbitOffer = offer != null && offer.view == view.id ? offer : null;
+    _emit();
+  }
+
+  Future<void> _applyImport(ImportPreview preview) async {
+    final base = _displayed.model;
+    if (preview.base != base.id) {
+      throw StateError(
+        preview.base == null
+            ? 'This import does not change the study'
+            : 'This import was previewed for another revision',
+      );
+    }
+    if (_hasErrors(preview.diagnostics)) {
+      throw StateError('This import has errors');
+    }
+    final artifact = preview.artifact;
+    final name = _documentName(artifact.source);
+    if (artifact.destination == ImportDestination.view) {
+      await _chooseView((
+        id: name,
+        label: name,
+        source: artifact.content,
+        query: _displayed.view.query,
+        origin: artifact,
+        acceptedBindings: null,
+      ));
+      return;
+    }
+    await _publishModel(
+      (
+        study: base.study,
+        id: ++_revision,
+        source: base.source,
+        inputs: base.inputs,
+        imports: List.unmodifiable(_withImport(base.imports, artifact)),
+      ),
+      TrailKind.modelEdit,
+      'Imported $name',
+      _draft.generation,
+    );
+  }
+
+  Future<void> _applySolver(SolverPreview preview) async {
+    final base = _displayed.model;
+    if (preview.request.context.model.id != base.id) {
+      throw StateError('This solver was previewed for another revision');
+    }
+    if (_hasErrors(preview.diagnostics)) {
+      throw StateError('This solver preview has errors');
+    }
+    await _publishModel(
+      (
+        study: base.study,
+        id: ++_revision,
+        source: preview.proposedSource,
+        inputs: base.inputs,
+        imports: preview.after.request.context.model.imports,
+      ),
+      TrailKind.modelEdit,
+      'Solved with ${_documentName(preview.request.solver.source)}',
+      _draft.generation,
+    );
+  }
+
+  static String _documentName(ImportSource source) => switch (source) {
+    PinnedRepositoryFile(:final path) => path.split('/').last,
+    LocalImportFile(:final name) => name,
+  };
+
+  /// [imports] with [artifact] appended, or replacing the same repository path at another
+  /// commit; unchanged when [artifact] is already there.
+  static List<ImportArtifact> _withImport(
+    List<ImportArtifact> imports,
+    ImportArtifact artifact,
+  ) {
+    bool same(ImportSource a, ImportSource b) => switch ((a, b)) {
+      (
+        PinnedRepositoryFile(:final owner, :final repository, :final path),
+        PinnedRepositoryFile b,
+      ) =>
+        owner == b.owner && repository == b.repository && path == b.path,
+      (LocalImportFile(:final name), LocalImportFile b) => name == b.name,
+      _ => false,
+    };
+    final at = imports.indexWhere((a) => same(a.source, artifact.source));
+    return at < 0 ? [...imports, artifact] : ([...imports]..[at] = artifact);
   }
 
   Future<void> _chooseView(ViewState view) async {

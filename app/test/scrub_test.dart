@@ -8,7 +8,6 @@ import 'package:isn_core/isn_core.dart';
 import 'package:isn_workbench/canvas/falling_ball.dart';
 import 'package:isn_workbench/main.dart';
 import 'package:isn_workbench/study.dart';
-import 'package:isn_workbench/study/reading_notation.dart';
 import 'package:isn_workbench/trail/storage/trail_storage.dart';
 import 'package:isn_workbench/trail/trail_store.dart';
 

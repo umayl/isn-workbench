@@ -319,6 +319,7 @@ final class TemporaryIntake implements IntakeService {
     return Future<ImportPreview>.value((
       artifact: artifact,
       base: study.model.id,
+      target: request.target,
       diagnostics: const <StudyDiagnostic>[],
     ));
   }
@@ -326,4 +327,11 @@ final class TemporaryIntake implements IntakeService {
   @override
   Future<SolverPreview> previewSolver(SolveRequest request) =>
       Future.error(UnsupportedError('Solver preview is not connected yet.'));
+
+  @override
+  Future<OrbitOffer?> offerOrbit(
+    TrailContext context, {
+    Iterable<ReadFrame> seen = const [],
+    List<String>? members,
+  }) => Future.value();
 }

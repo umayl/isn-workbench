@@ -151,6 +151,33 @@ final class LocalPreferencesStore extends ChangeNotifier
     }
   }
 
+  // ── Layout ────────────────────────────────────────────────────────────
+
+  /// The preset the current Layout values match, or null for a custom one.
+  LayoutPreset? get layoutPreset {
+    for (final preset in layoutPresets) {
+      if (preset.values.entries.every(
+        (entry) => value(Settings.byId[entry.key]!) == entry.value,
+      )) {
+        return preset;
+      }
+    }
+    return null;
+  }
+
+  Future<void> applyLayoutPreset(LayoutPreset preset) {
+    for (final entry in preset.values.entries) {
+      final setting = Settings.byId[entry.key]!;
+      final valid = setting.read(entry.value);
+      if (valid == null || valid == setting.defaultValue) {
+        _values.remove(setting.id);
+      } else {
+        _values[setting.id] = valid;
+      }
+    }
+    return _commit();
+  }
+
   // ── Keymap ────────────────────────────────────────────────────────────
 
   Keymap get keymap => _keymap;
@@ -276,6 +303,19 @@ final class LocalPreferencesStore extends ChangeNotifier
     _themes[id] = (id: id, origin: origin, document: document);
     await _commit();
     return id;
+  }
+
+  /// Sets one token on the theme in use. Built-in and imported themes stay
+  /// as they are: the first edit makes a custom copy and selects it.
+  Future<void> editTheme(String path, Object? value) async {
+    if (_theme case CommunityTheme(:final contentId)
+        when _themes[contentId]?.origin == ThemeOrigin.custom) {
+      await putTheme(theme.withValue(path, value), replaceId: contentId);
+      return;
+    }
+    final id = await putTheme(duplicate(theme).withValue(path, value));
+    _theme = CommunityTheme(id);
+    await _commit();
   }
 
   /// A copy of any theme to edit, named so it never shadows a built-in.

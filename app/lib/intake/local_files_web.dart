@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:js_interop';
 
+import 'package:flutter/widgets.dart';
+
 import 'local_files.dart';
 
 LocalFiles get localFiles => const _Browser();
@@ -86,13 +88,14 @@ final class _Browser implements LocalFiles {
     final files = await _choose(folder: true);
     if (files.isEmpty) return null;
     final relative = [
-      for (final file in files)
-        (path: file.webkitRelativePath, file: file),
+      for (final file in files) (path: file.webkitRelativePath, file: file),
     ];
     final name = relative.first.path.split('/').first;
     final contents = <({String path, String content})>[];
     for (final (:path, :file) in relative) {
-      final inside = path.contains('/') ? path.substring(path.indexOf('/') + 1) : path;
+      final inside = path.contains('/')
+          ? path.substring(path.indexOf('/') + 1)
+          : path;
       if (!inside.toLowerCase().endsWith('.isn') && inside != 'isn.manifest') {
         continue;
       }
@@ -189,6 +192,14 @@ final class _Browser implements LocalFiles {
         ..removeEventListener('drop', drop);
     };
   }
+
+  @override
+  Widget dropTarget({
+    required Widget child,
+    required void Function(bool over) dragging,
+    required void Function(List<PickedFile> files, List<String> problems)
+    dropped,
+  }) => child;
 }
 
 Future<String> _read(_File file) async => (await file.text().toDart).toDart;

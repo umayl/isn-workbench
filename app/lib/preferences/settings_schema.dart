@@ -5,7 +5,9 @@ library;
 enum SettingsSection {
   interface('Interface', 'Text size, density, hints and focus', 'Workbench'),
   theme('Theme', 'Light, dark and custom themes, region by region', 'Workbench'),
+  type('Type', 'Faces and sizes for the interface, notation and coordinate', 'Workbench'),
   motion('Motion', 'Animation, reduced motion and scrolling', 'Workbench'),
+  layout('Layout', 'Where the notation, trail and coordinate sit', 'Workbench'),
   accessibility('Accessibility', 'Targets, focus, announcements', 'Workbench'),
   canvas('Canvas', 'Grid, camera, picking and stale marks', 'Regions'),
   notation('Notation', 'The ISN source editor', 'Regions'),
@@ -142,7 +144,9 @@ final class ChoiceSetting extends SettingDef<String> {
 }
 
 const _i = SettingsSection.interface;
+const _ty = SettingsSection.type;
 const _m = SettingsSection.motion;
+const _l = SettingsSection.layout;
 const _a = SettingsSection.accessibility;
 const _c = SettingsSection.canvas;
 const _n = SettingsSection.notation;
@@ -154,7 +158,7 @@ const _s = SettingsSection.system;
 /// Typed handles for the shell and regions.
 abstract final class Settings {
   static const textScale = NumberSetting(
-    'interface.textScale', _i, 'Text', 'Text size', 1,
+    'interface.textScale', _ty, 'Sizes', 'Text size', 1,
     min: 0.8, max: 2, step: 0.05, unit: '×', decimals: 2,
     description: 'Scales every label, reading and the notation together',
     keywords: ['zoom', 'font size', 'scale', 'bigger', 'accessibility'],
@@ -294,7 +298,7 @@ abstract final class Settings {
   );
 
   static const notationScale = NumberSetting(
-    'notation.scale', _n, 'Text', 'Notation size', 1,
+    'notation.scale', _ty, 'Sizes', 'Notation size', 1,
     min: 0.75, max: 2, step: 0.05, unit: '×', decimals: 2,
     description: 'Relative to the theme’s notation size',
     keywords: ['font', 'code', 'editor'],
@@ -335,7 +339,7 @@ abstract final class Settings {
     keywords: ['ligatures', 'symbols', 'ascii', 'unicode'],
   );
   static const atRest = ChoiceSetting(
-    'notation.atRest', _n, 'Display', 'Notation at rest', 'shown',
+    'notation.atRest', _l, 'Regions', 'Notation at rest', 'shown',
     choices: [
       (value: 'shown', label: 'Shown'),
       (value: 'collapsed', label: 'Collapsed until asked'),
@@ -357,7 +361,7 @@ abstract final class Settings {
     keywords: ['exact', 'float', 'precision'],
   );
   static const coordinateScale = NumberSetting(
-    'readings.coordinateScale', _r, 'Coordinate', 'Coordinate size', 1,
+    'readings.coordinateScale', _ty, 'Sizes', 'Coordinate size', 1,
     min: 0.4, max: 1.5, step: 0.05, unit: '×', decimals: 2,
     keywords: ['big number', 'time', 'display'],
   );
@@ -401,6 +405,52 @@ abstract final class Settings {
     keywords: ['startup', 'session', 'launch'],
   );
 
+  static const notationSide = ChoiceSetting(
+    'layout.notation', _l, 'Regions', 'Notation', 'left',
+    choices: [
+      (value: 'left', label: 'Left'),
+      (value: 'right', label: 'Right'),
+      (value: 'bottom', label: 'Below'),
+    ],
+    description: 'Where the ISN source sits beside the canvas',
+    keywords: ['editor', 'source', 'dock', 'panel', 'side'],
+  );
+  static const notationSpan = NumberSetting(
+    'layout.notationSpan', _l, 'Regions', 'Notation share', 0.36,
+    min: 0.2, max: 0.6, step: 0.02, decimals: 2,
+    description: 'Fraction of the window the notation takes when shown',
+    keywords: ['width', 'height', 'split', 'size'],
+  );
+  static const trailSide = ChoiceSetting(
+    'layout.trail', _l, 'Regions', 'Trail', 'bottom',
+    choices: [
+      (value: 'bottom', label: 'Below'),
+      (value: 'right', label: 'Right'),
+      (value: 'left', label: 'Left'),
+    ],
+    description: 'The trail is always present; this only places it',
+    keywords: ['history', 'dock', 'panel'],
+  );
+  static const coordinateCorner = ChoiceSetting(
+    'layout.coordinate', _l, 'Regions', 'Coordinate', 'topRight',
+    choices: [
+      (value: 'topLeft', label: 'Top left'),
+      (value: 'topRight', label: 'Top right'),
+      (value: 'bottomLeft', label: 'Bottom left'),
+      (value: 'bottomRight', label: 'Bottom right'),
+    ],
+    description: 'Corner of the canvas for the large current coordinate',
+    keywords: ['time', 'big number', 'corner', 'position'],
+  );
+  static const scrubberEdge = ChoiceSetting(
+    'layout.scrubber', _l, 'Regions', 'Scrubber', 'bottom',
+    choices: [
+      (value: 'bottom', label: 'Below the canvas'),
+      (value: 'top', label: 'Above the canvas'),
+    ],
+    keywords: ['slider', 'axis', 'timeline'],
+  );
+
   static final List<SettingDef<Object>> all = List.unmodifiable(
     <SettingDef<Object>>[
       textScale, density, regionEdges, tooltipDelay, shortcutHints,
@@ -411,7 +461,8 @@ abstract final class Settings {
       wrap, showWhitespace, tabWidth, editPause, readmeOperators, atRest,
       approximateDecimals, markApproximate, coordinateScale, trailLabels,
       trailNumbers, trailObservations, trailTouched, defaultView, livePreview,
-      restoreStudy,
+      restoreStudy, notationSide, notationSpan, trailSide, coordinateCorner,
+      scrubberEdge,
     ],
   );
 
@@ -419,3 +470,67 @@ abstract final class Settings {
     for (final setting in all) setting.id: setting,
   });
 }
+
+typedef LayoutPreset = ({
+  String id,
+  String label,
+  String description,
+  Map<String, Object> values,
+});
+
+/// Layouts are data: a preset is only a set of Layout values, like a
+/// Blender workspace. Editing any value afterwards makes the layout custom.
+const List<LayoutPreset> layoutPresets = [
+  (
+    id: 'study',
+    label: 'Study',
+    description: 'Notation left, trail below, coordinate top right',
+    values: {
+      'layout.notation': 'left',
+      'layout.notationSpan': 0.36,
+      'layout.trail': 'bottom',
+      'layout.coordinate': 'topRight',
+      'layout.scrubber': 'bottom',
+      'notation.atRest': 'shown',
+    },
+  ),
+  (
+    id: 'canvasFirst',
+    label: 'Canvas first',
+    description: 'The drawing fills the window; notation opens when asked',
+    values: {
+      'layout.notation': 'right',
+      'layout.notationSpan': 0.3,
+      'layout.trail': 'bottom',
+      'layout.coordinate': 'topLeft',
+      'layout.scrubber': 'bottom',
+      'notation.atRest': 'collapsed',
+    },
+  ),
+  (
+    id: 'notationFirst',
+    label: 'Notation first',
+    description: 'Half the window for source, trail on the right',
+    values: {
+      'layout.notation': 'left',
+      'layout.notationSpan': 0.5,
+      'layout.trail': 'right',
+      'layout.coordinate': 'topRight',
+      'layout.scrubber': 'bottom',
+      'notation.atRest': 'shown',
+    },
+  ),
+  (
+    id: 'review',
+    label: 'Review',
+    description: 'Source below the canvas, trail beside it',
+    values: {
+      'layout.notation': 'bottom',
+      'layout.notationSpan': 0.3,
+      'layout.trail': 'left',
+      'layout.coordinate': 'topRight',
+      'layout.scrubber': 'top',
+      'notation.atRest': 'shown',
+    },
+  ),
+];

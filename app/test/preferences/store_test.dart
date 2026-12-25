@@ -119,6 +119,22 @@ void main() {
     expect(store.current.theme, isA<BuiltInTheme>());
   });
 
+  test('editing a built-in theme makes one custom copy and keeps editing it',
+      () async {
+    final store = await open(MemoryPreferencesBackend());
+    await store.editTheme('global.ink.1', '#FFFFFF');
+    final id = (store.current.theme as CommunityTheme).contentId;
+    expect(store.storedTheme(id)!.origin, ThemeOrigin.custom);
+    expect(store.builtIn(BuiltInScheme.dark).colour('global.ink.1'),
+        dark.colour('global.ink.1'));
+    await store.editTheme('global.ink.1', '#F0F0F0');
+    expect(store.themes, hasLength(1));
+    expect(store.theme.colour('global.ink.1').hex, '#F0F0F0');
+    await expectLater(store.editTheme('global.ink.1', '#1A1A1A'),
+        throwsA(isA<PreferencesRejected>()));
+    expect(store.theme.colour('global.ink.1').hex, '#F0F0F0');
+  });
+
   test('installs a partial theme completed from its built-in', () async {
     final store = await open(MemoryPreferencesBackend());
     final id = await store.installTheme(jsonEncode({

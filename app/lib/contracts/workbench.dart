@@ -257,24 +257,31 @@ typedef ImportRequest = ({
   SourceRange? target,
 });
 
+/// [target] is the request's target range, carried so applying edits that place.
 typedef ImportPreview = ({
   ImportArtifact artifact,
   RevisionId? base,
+  SourceRange? target,
   List<StudyDiagnostic> diagnostics,
 });
 
+/// [stream] names the solver stream to call (`null`: the one matching the call's callee).
+/// [arguments] are explicit named arguments, input name to expression, e.g. `{'h': '1/2'}`.
 typedef SolveRequest = ({
   TrailContext context,
   SourceRange call,
   ImportArtifact solver,
-  String? stepWidth,
+  String? stream,
+  Map<String, String> arguments,
 });
 
+/// [after] reads the proposed model; applying publishes its context's source and imports.
 typedef SolverPreview = ({
   SolveRequest request,
   String proposedSource,
   ReadFrame before,
   ReadFrame after,
+  List<StudyDiagnostic> diagnostics,
 });
 
 abstract interface class IntakeService {
@@ -283,6 +290,14 @@ abstract interface class IntakeService {
     TrailContext study,
   );
   Future<SolverPreview> previewSolver(SolveRequest request);
+
+  /// The Orbit binding offer (§73 Q1) for [context]'s view, or `null` when nothing is free.
+  /// [seen] are frames already read for it; [members] the streams the user chose to orbit.
+  Future<OrbitOffer?> offerOrbit(
+    TrailContext context, {
+    Iterable<ReadFrame> seen,
+    List<String>? members,
+  });
 }
 
 enum BuiltInScheme { light, dark }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../contracts/workbench.dart';
+import 'bindings.dart';
 import 'content_id.dart';
 import 'github.dart';
 import 'intake_issue.dart';
@@ -68,6 +69,7 @@ final class CoreIntakeService implements IntakeService {
         return (
           artifact: artifact,
           base: null,
+          target: request.target,
           diagnostics: List<StudyDiagnostic>.unmodifiable(diagnostics),
         );
       case ImportDestination.view:
@@ -127,6 +129,7 @@ final class CoreIntakeService implements IntakeService {
     return (
       artifact: artifact,
       base: model.id,
+      target: request.target,
       diagnostics: List<StudyDiagnostic>.unmodifiable(diagnostics),
     );
   }
@@ -170,7 +173,9 @@ final class CoreIntakeService implements IntakeService {
     ImportArtifact artifact,
   ) {
     final source = artifact.source;
-    if (imports.any((a) => sameSource(a.source, source))) return (imports, null);
+    if (imports.any((a) => sameSource(a.source, source))) {
+      return (imports, null);
+    }
     if (source is PinnedRepositoryFile) {
       for (final (i, existing) in imports.indexed) {
         if (existing.source case final PinnedRepositoryFile old
@@ -205,6 +210,9 @@ final class CoreIntakeService implements IntakeService {
     }
   }
 
+  /// Previews swapping the call's solver for [SolveRequest.stream] of [SolveRequest.solver] (by
+  /// default the stream named like the call's callee). Inputs carry over by name; nothing is
+  /// defaulted or chosen for the user.
   @override
   Future<SolverPreview> previewSolver(SolveRequest request) async {
     final context = request.context;
@@ -225,23 +233,32 @@ final class CoreIntakeService implements IntakeService {
       solverDocument,
       request.solver.content,
     );
-    if (outline.diagnostics.any((d) => d.severity == DiagnosticSeverity.error)) {
+    if (outline.diagnostics.any(
+      (d) => d.severity == DiagnosticSeverity.error,
+    )) {
       throw IntakeIssue(
         IntakeProblem.unreadable,
         '$solverDocument has errors: '
         '${outline.diagnostics.firstWhere((d) => d.severity == DiagnosticSeverity.error).message}',
       );
     }
-    final solver = chooseSolverStream(
+    final callee = source.substring(call.callee.start, call.callee.end);
+    final solver = solverStream(
       outline.streams,
-      source.substring(call.callee.start, call.callee.end),
+      request.stream ?? callee,
       solverDocument,
     );
+    final program = await LayeredProgram.compose(respond, modelLayers(model));
+    final definition = program.streams.values
+        .expand((streams) => streams)
+        .where((s) => s.name == callee)
+        .lastOrNull;
     final proposed = proposeSolverSource(
       source,
       call,
-      solver,
-      stepWidth: request.stepWidth,
+      solver: solver,
+      calleeInputs: definition?.params.map((p) => p.name).toList(),
+      arguments: request.arguments,
     );
     final imports =
         model.imports.any((a) => sameSource(a.source, request.solver.source))
@@ -272,6 +289,57 @@ final class CoreIntakeService implements IntakeService {
       proposedSource: proposed,
       before: before,
       after: next,
+      diagnostics: next.diagnostics,
+    );
+  }
+
+  /// The Orbit binding offer (§73 Q1) for what [context] displays, or `null` when there is none.
+  ///
+  /// Only Orbit's free inputs that the view's source uses and that nothing binds are offered:
+  /// not the view itself, not any program layer, not the model's inputs. Members are [members]
+  /// when the user chose them, else every input-free stream of the study's own source. [seen]
+  /// is what has been read so far; only frames of the displayed revision count.
+  @override
+  Future<OrbitOffer?> offerOrbit(
+    TrailContext context, {
+    Iterable<ReadFrame> seen = const [],
+    List<String>? members,
+  }) async {
+    final model = context.model;
+    final view = context.view;
+    final used = {
+      for (final name in [orbitRadius, orbitTurn])
+        if (RegExp(
+          '(?<![\\w])$name(?![\\w])',
+          unicode: true,
+        ).hasMatch(view.source))
+          name,
+    };
+    if (used.isEmpty) return null;
+    final document = studyDocument(model);
+    final bound = <String>{...model.inputs.keys};
+    for (final layer in [
+      ...modelLayers(model, document: document),
+      (document: 'view:${view.id}', source: view.source),
+    ]) {
+      final outline = await outlineOf(respond, layer.document, layer.source);
+      bound.addAll(outline.streams.map((s) => s.name));
+    }
+    final unbound = used.difference(bound);
+    if (unbound.isEmpty) return null;
+    final own = await outlineOf(respond, document, model.source);
+    return offerOrbitBindings(
+      respond: respond,
+      context: context,
+      document: document,
+      unbound: unbound,
+      members:
+          members ??
+          [
+            for (final s in own.streams)
+              if (s.params.isEmpty) s.name,
+          ],
+      seen: seen,
     );
   }
 
@@ -291,10 +359,10 @@ final class CoreIntakeService implements IntakeService {
       studyDocument(model),
       model.source,
     )).streams.map((s) => s.name).toSet();
-    final mentioned = RegExp(r'[^\W\d][\w]*', unicode: true)
-        .allMatches(model.source)
-        .map((m) => m[0]!)
-        .toSet();
+    final mentioned = RegExp(
+      r'[^\W\d][\w]*',
+      unicode: true,
+    ).allMatches(model.source).map((m) => m[0]!).toSet();
     return [
       for (final name in defined)
         if (!own.contains(name) && mentioned.contains(name)) name,
@@ -303,7 +371,9 @@ final class CoreIntakeService implements IntakeService {
 
   /// Resolves every entry of [manifest] to its exact pinned contents, in layer order.
   Future<List<ImportArtifact>> resolveManifest(Manifest manifest) async {
-    if (manifest.diagnostics.any((d) => d.severity == DiagnosticSeverity.error)) {
+    if (manifest.diagnostics.any(
+      (d) => d.severity == DiagnosticSeverity.error,
+    )) {
       throw IntakeIssue(
         IntakeProblem.unreadable,
         '${manifest.document}: ${manifest.diagnostics.first.message}',

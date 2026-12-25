@@ -100,6 +100,19 @@ preferences, never to the study. A solver preview includes source and
 readings before/after on the same coordinate; never invent a step width.
 Reject an apply if its base revision is stale.
 
+Intake previews; the session applies. `ApplyImport` pins a `view` artifact
+as a chosen view (one observation) and a `library`/`data` artifact as one
+model edit that appends it, or replaces the same repository path at
+another commit; a theme preview has no `base` and is not dispatched.
+`ImportPreview.target` carries the request's target range. A
+`SolveRequest` names its solver `stream` (`null`: the stream matching the
+call's callee) and explicit named `arguments` (input name to expression;
+nothing is filled that the user did not write). `ApplySolver` publishes the
+preview's `proposedSource` with the imports its `after` frame read, as one
+model edit; previews with error `diagnostics` are not applied. When a view
+is previewed the session asks `IntakeService.offerOrbit` for the Orbit
+offer for that view and revision, and shows it unapplied.
+
 The workbench defaults dark; the site defaults light. The canonical
 built-ins are `assets/theme/b-light.json` and `b-dark.json`. The §78
 export (`dart run tool/export_theme_tokens.dart tokens.json`) puts v1

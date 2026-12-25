@@ -52,20 +52,11 @@ abstract final class StudyCodes {
 final class IsnStudyEngine implements StudyEngine {
   IsnStudyEngine(this._reads, this._checks, {this.budget});
 
-  /// Opens two lines of the core, one for reads and one for draft checks. [module] is as for
-  /// [IsnCore.open].
+  /// Opens two lines of the core at once, reading on the first ready and checking drafts on the
+  /// other. [module] is as for [IsnCore.open].
   static Future<IsnStudyEngine> open({String? module, int? budget}) async {
-    final reads = await IsnCore.open(module: module);
-    try {
-      return IsnStudyEngine(
-        reads,
-        await IsnCore.open(module: module),
-        budget: budget,
-      );
-    } on Object {
-      await reads.close();
-      rethrow;
-    }
+    final [reads, checks] = await IsnCore.openAll(2, module: module);
+    return IsnStudyEngine(reads, checks, budget: budget);
   }
 
   final IsnCore _reads;

@@ -1,7 +1,8 @@
 /// The Web Worker that holds the WebAssembly core. It is started from this text, so a host serves
 /// only `isn_bridge.wasm`.
 ///
-/// The first message names the module's URL and is answered with `{ready}` or `{error}`. Every
+/// The first message carries the compiled `WebAssembly.Module`, compiled once by the page for
+/// every worker, and is answered with `{ready}` or `{error}`. Every
 /// later message is a request, answered with the status and text of `isn_respond` or `visn_respond`.
 /// A trap leaves the instance where it stopped, so the worker answers with the trap and starts
 /// a fresh instance from the compiled module.
@@ -43,11 +44,9 @@ async function respond(request, operation) {
 }
 
 onmessage = async ({data}) => {
-  if (data.module !== undefined) {
+  if (data.compiled !== undefined) {
     try {
-      const response = await fetch(data.module);
-      if (!response.ok) throw new Error(`${data.module}: ${response.status} ${response.statusText}`);
-      module = await WebAssembly.compile(await response.arrayBuffer());
+      module = data.compiled;
       start();
       postMessage({ready: true});
     } catch (error) {

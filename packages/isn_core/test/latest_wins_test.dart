@@ -90,6 +90,25 @@ void main() {
     expect(reached, '${slowRead + 1}');
     expect(turns, greaterThan(0));
   });
+
+  test('cores opened together are each a line of their own', () async {
+    final cores = await IsnCore.openAll(3, module: bridge);
+    try {
+      final answers = await Future.wait([
+        for (final (i, line) in cores.indexed) line.respond(count(i)),
+      ]);
+      expect(answers.map(display), ['1', '2', '3']);
+    } finally {
+      await Future.wait(cores.map((line) => line.close()));
+    }
+  });
+
+  test('when a core cannot be opened, none is left open', () async {
+    await expectLater(
+      IsnCore.openAll(2, module: '${bridge}_missing'),
+      throwsA(isA<IsnCoreUnavailable>()),
+    );
+  });
 }
 
 /// Where `count` is read when a read must take a while: a chain of 301 reads takes several turns

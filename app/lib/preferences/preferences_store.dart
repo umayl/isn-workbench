@@ -305,6 +305,19 @@ final class LocalPreferencesStore extends ChangeNotifier
     return id;
   }
 
+  /// Sets one token on the theme in use. Built-in and imported themes stay
+  /// as they are: the first edit makes a custom copy and selects it.
+  Future<void> editTheme(String path, Object? value) async {
+    if (_theme case CommunityTheme(:final contentId)
+        when _themes[contentId]?.origin == ThemeOrigin.custom) {
+      await putTheme(theme.withValue(path, value), replaceId: contentId);
+      return;
+    }
+    final id = await putTheme(duplicate(theme).withValue(path, value));
+    _theme = CommunityTheme(id);
+    await _commit();
+  }
+
   /// A copy of any theme to edit, named so it never shadows a built-in.
   ThemeDocument duplicate(ThemeDocument source) {
     final names = {

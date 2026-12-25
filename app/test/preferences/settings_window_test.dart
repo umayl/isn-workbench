@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/preferences/preferences_scope.dart';
 import 'package:isn_workbench/preferences/preferences_store.dart';
 import 'package:isn_workbench/preferences/settings/settings_window.dart';
+import 'package:isn_workbench/preferences/settings/theme_pages.dart';
 import 'package:isn_workbench/preferences/settings_schema.dart';
 import 'package:isn_workbench/preferences/theme_document.dart';
 
@@ -62,11 +63,11 @@ void main() {
   ) async {
     final store = await tester.runAsync(openStore);
     await pumpSettings(tester, store!);
-    await tester.enterText(find.byType(TextField), 'grid');
+    await tester.enterText(find.byKey(const Key('settings.search')), 'grid');
     await tester.pumpAndSettle();
     expect(find.text('Results'), findsOneWidget);
     expect(find.textContaining('for “grid”'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'qqqq');
+    await tester.enterText(find.byKey(const Key('settings.search')), 'qqqq');
     await tester.pumpAndSettle();
     expect(find.text('Nothing matches'), findsOneWidget);
   });
@@ -79,4 +80,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.isModified(Settings.textScale), isFalse);
   });
-}
+
+  testWidgets('theme page lists themes and reports a rejected import', (
+    tester,
+  ) async {
+    final store = await tester.runAsync(openStore);
+    await pumpSettings(tester, store!, section: SettingsSection.theme);
+    expect(find.text('Themes'), findsOneWidget);
+    expect(find.text('Contrast'), findsOneWidget);
+    final messages = ThemeMessages();
+    await tester.runAsync(
+      () => importThemeSource(store, messages, '{"format": "nope"}'),
+    );
+    expect(messages.value?.error, isTrue);
+    expect(store.themes, isEmpty);
+    await tester.runAsync(
+      () => importThemeSource(
+        store,
+        messages,
+        '{"format": "isn-theme", "scheme": "light", "global": {"name": "Paper"}}',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(messages.value, isNull);
+    expect(store.theme.name, 'Paper');
+    expect(find.text('Paper'), findsWidgets);
+  });
+
+  testWidgets('editing a colour token in Theme makes a custom copy', (
+    tester,
+  ) async {
+    final store = await tester.runAsync(openStore);
+    await pumpSettings(tester, store!);
+    await tester.enterText(find.byKey(const Key('settings.search')), 'global.meaning.current');
+    await tester.pumpAndSettle();
+    final field = find
+        .descendant(of: find.byType(TokenTile), matching: find.byType(TextField))
+        .first;
+    await tester.tap(field);
+    await tester.pump();
+    await tester.enterText(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+      '#8099FF',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(store.themes, hasLength(1));
+    expect(store.themes.single.origin, ThemeOrigin.custom);
+  });}

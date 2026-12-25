@@ -11,14 +11,7 @@ import '../preferences_store.dart';
 import '../settings_schema.dart';
 import 'controls.dart';
 import 'settings_search.dart';
-
-/// Builds the extra panels a section shows besides its plain settings, such
-/// as theme tokens or the keymap. Keyed by section; later slices register
-/// their pages here.
-typedef SectionPanels = List<Widget> Function(
-  BuildContext context,
-  String? highlight,
-);
+import 'theme_pages.dart';
 
 /// Opens Settings over [context] as a dialog that themes itself from
 /// [store], so it follows theme edits live.
@@ -59,12 +52,10 @@ class SettingsWindow extends StatefulWidget {
     super.key,
     this.initialSection,
     this.onClose,
-    this.extraPanels = const {},
   });
 
   final SettingsSection? initialSection;
   final VoidCallback? onClose;
-  final Map<SettingsSection, SectionPanels> extraPanels;
 
   @override
   State<SettingsWindow> createState() => _SettingsWindowState();
@@ -76,6 +67,7 @@ class _SettingsWindowState extends State<SettingsWindow> {
   final _query = TextEditingController();
   final _searchFocus = FocusNode();
   final _scroll = ScrollController();
+  final _messages = ThemeMessages();
 
   @override
   void initState() {
@@ -88,6 +80,7 @@ class _SettingsWindowState extends State<SettingsWindow> {
     _query.dispose();
     _searchFocus.dispose();
     _scroll.dispose();
+    _messages.dispose();
     super.dispose();
   }
 
@@ -143,13 +136,20 @@ class _SettingsWindowState extends State<SettingsWindow> {
                         key: ValueKey(_section),
                         section: _section,
                         scroll: _scroll,
-                        extra: widget.extraPanels[_section],
+                        extra: switch (_section) {
+                          SettingsSection.theme => themePanels,
+                          SettingsSection.type => typePanels,
+                          SettingsSection.motion => motionPanels,
+                          _ => null,
+                        },
+                        messages: _messages,
                         onClose: widget.onClose,
                       )
                     : _Results(
                         query: _q,
                         hits: hits,
                         scroll: _scroll,
+                        messages: _messages,
                         onOpen: _open,
                         onClose: widget.onClose,
                       ),
@@ -191,6 +191,7 @@ class _Sidebar extends StatelessWidget {
           textField: true,
           label: 'Search settings',
           child: TextField(
+            key: const Key('settings.search'),
             controller: query,
             focusNode: searchFocus,
             style: labelStyle(context),
@@ -356,12 +357,14 @@ class _SectionPage extends StatelessWidget {
     required this.section,
     required this.scroll,
     required this.extra,
+    required this.messages,
     required this.onClose,
   });
 
   final SettingsSection section;
   final ScrollController scroll;
-  final SectionPanels? extra;
+  final List<Widget> Function(BuildContext, ThemeMessages)? extra;
+  final ThemeMessages messages;
   final VoidCallback? onClose;
 
   @override
@@ -383,8 +386,11 @@ class _SectionPage extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
             children: [
               if (section == SettingsSection.layout) const LayoutPresets(),
-              ...?extra?.call(context, null),
+              if (section == SettingsSection.theme)
+                ...?extra?.call(context, messages),
               ...settingPanels(settings),
+              if (section != SettingsSection.theme)
+                ...?extra?.call(context, messages),
               if (modified.isNotEmpty)
                 Align(
                   alignment: Alignment.centerRight,
@@ -445,6 +451,7 @@ class _Results extends StatelessWidget {
     required this.query,
     required this.hits,
     required this.scroll,
+    required this.messages,
     required this.onOpen,
     required this.onClose,
   });
@@ -452,6 +459,7 @@ class _Results extends StatelessWidget {
   final String query;
   final List<SettingsHit> hits;
   final ScrollController scroll;
+  final ThemeMessages messages;
   final ValueChanged<SettingsSection> onOpen;
   final VoidCallback? onClose;
 
@@ -493,6 +501,11 @@ class _Results extends StatelessWidget {
                         switch (hit) {
                           SettingHit(:final setting) =>
                             SettingTile(setting, highlight: query),
+                          TokenHit(:final spec) => TokenTile(
+                            spec,
+                            messages: messages,
+                            highlight: query,
+                          ),
                           _ => _HitRow(
                             hit: hit,
                             query: query,

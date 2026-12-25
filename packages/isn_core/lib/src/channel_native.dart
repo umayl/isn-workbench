@@ -83,11 +83,11 @@ final class _NativeChannel implements Channel {
   }
 
   @override
-  Future<(int, String)> send(String request) {
+  Future<(int, String)> send(Operation operation, String request) {
     final requests = _requests;
     if (requests == null) return Future.error(StateError('the core is closed'));
     final pending = _pending = Completer<(int, String)>();
-    requests.send(request);
+    requests.send((operation, request));
     return pending.future;
   }
 
@@ -110,6 +110,7 @@ void _serve((String, SendPort) start) {
     return;
   }
   final respond = library.lookupFunction<_RespondC, _Respond>('isn_respond');
+  final scene = library.lookupFunction<_RespondC, _Respond>('visn_respond');
   final alloc = library.lookupFunction<_AllocC, _Alloc>('isn_alloc');
   final free = library.lookupFunction<_FreeC, _Free>('isn_free');
   final word = sizeOf<IntPtr>();
@@ -121,11 +122,13 @@ void _serve((String, SendPort) start) {
 
   final requests = ReceivePort('isn_core requests');
   requests.listen((message) {
-    final bytes = utf8.encode(message as String);
+    final (operation, source) = message as (Operation, String);
+    final bytes = utf8.encode(source);
     final request = alloc(bytes.length);
     request.asTypedList(bytes.length).setAll(0, bytes);
     final slots = alloc(2 * word);
-    final status = respond(request, bytes.length, slots, slots + word);
+    final read = operation == Operation.scene ? scene : respond;
+    final status = read(request, bytes.length, slots, slots + word);
     final out = Pointer<Uint8>.fromAddress(readWord(slots));
     final length = readWord(slots + word);
     final text = utf8.decode(out.asTypedList(length));

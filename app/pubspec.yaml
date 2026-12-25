@@ -1,0 +1,37 @@
+name: isn_workbench
+description: "A live ISN study rendered through VISN."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+  isn_core:
+    path: ../packages/isn_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/studies/falling-ball.isn
+    - assets/theme/b-dark.json
+    - assets/theme/b-light.json
+  fonts:
+    - family: Newsreader
+      fonts:
+        - asset: assets/fonts/Newsreader.ttf
+        - asset: assets/fonts/Newsreader-Italic.ttf
+          style: italic
+    - family: BodoniModa
+      fonts:
+        - asset: assets/fonts/BodoniModa.ttf
+    - family: VictorMono
+      fonts:
+        - asset: assets/fonts/VictorMono.ttf

@@ -1,0 +1,144 @@
+{
+  "global": {
+    "name": "B · Editorial orbit · Dark",
+    "surface": {
+      "ground": "#0F0F0E",
+      "raised": "#151514",
+      "sunk": "#0A0A09"
+    },
+    "ink": {
+      "1": "#E8E4DC",
+      "2": "#B2ADA4",
+      "3": "#77736C",
+      "4": "#45423E",
+      "5": "#272624"
+    },
+    "line": {
+      "hair": 0.6,
+      "fine": 0.45,
+      "mean": 1.25,
+      "cursor": 1.0
+    },
+    "meaning": {
+      "gap": "#E2592F",
+      "error": "#E2592F",
+      "warning": "#E2592FB3",
+      "hint": "@ink.3"
+    },
+    "glass": {
+      "amount": 0.0,
+      "blur": 0.0
+    },
+    "radius": {
+      "card": 2.0,
+      "node": 4.0
+    },
+    "font": {
+      "ui": "Newsreader",
+      "display": "BodoniModa",
+      "notation": "VictorMono",
+      "caption": "Newsreader"
+    }
+  },
+  "regions": {
+    "canvas": {
+      "dot": "@ink.5",
+      "dotMajor": "@ink.4",
+      "dotRadius": 0.7,
+      "dotStep": 0.5,
+      "curve": "@ink.1",
+      "curveWin": "@ink.1",
+      "curveGhost": "@ink.3",
+      "scopeEdge": "@ink.4",
+      "hatch": "@ink.4",
+      "hatchGap": "@meaning.gap",
+      "hatchSpacing": 5.0,
+      "floor": "@ink.4",
+      "label": "@ink.3",
+      "ball": "@ink.1",
+      "recede": 0.45
+    },
+    "notation": {
+      "ink": "@ink.2",
+      "name": "@ink.1",
+      "key": "@ink.2",
+      "number": "@ink.1",
+      "punct": "@ink.3",
+      "gutter": "@ink.4",
+      "dim": "@ink.4",
+      "lit": "@ink.1",
+      "rewrite": "@ink.1",
+      "size": 12.5,
+      "lineHeight": 1.9,
+      "selection": "@ink.1/0.08"
+    },
+    "trail": {
+      "line": "@ink.4",
+      "node": "@ink.2",
+      "nodeLit": "@ink.1",
+      "nodeDim": "@ink.4",
+      "ring": "@ink.1",
+      "label": "@ink.2",
+      "number": "@ink.3",
+      "provenance": "@ink.3",
+      "branch": "@ink.1"
+    },
+    "coordinate": {
+      "ink": "@ink.1",
+      "label": "@ink.3",
+      "size": 210.0,
+      "weight": 400,
+      "rule": "@ink.3"
+    },
+    "context": {
+      "surface": "@surface.ground",
+      "edge": "@ink.3",
+      "title": "@ink.1",
+      "label": "@ink.3",
+      "value": "@ink.1",
+      "leader": "@ink.3",
+      "scrim": 0.0,
+      "glass": "@glass.amount"
+    }
+  },
+  "motion": {
+    "glide": {
+      "type": "spring",
+      "mass": 1.0,
+      "stiffness": 170.0,
+      "damping": 22.0
+    },
+    "valueMorph": {
+      "duration": 180,
+      "curve": "easeOutCubic"
+    },
+    "trailReturn": {
+      "duration": 800,
+      "curve": "easeInOutCubic"
+    },
+    "rewrite": {
+      "duration": 700,
+      "curve": "easeInOutCubic"
+    },
+    "branchGrow": {
+      "duration": 1000,
+      "curve": "easeOutCubic"
+    },
+    "downstream": {
+      "duration": 1300,
+      "curve": "easeInOutCubic"
+    },
+    "menuUnfold": {
+      "duration": 320,
+      "curve": "easeOutCubic"
+    },
+    "hitPulse": {
+      "duration": 400,
+      "curve": "exponentialDecay"
+    },
+    "reduced": {
+      "mode": "crossfade",
+      "duration": 160
+    }
+  }
+}

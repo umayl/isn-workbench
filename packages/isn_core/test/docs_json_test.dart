@@ -76,4 +76,20 @@ void main() {
     expect(answer, isA<Unreadable>());
     expect((answer as Unreadable).reason, printed);
   });
+
+  test('VISN reads live positions through the same bridge', () async {
+    const source = 'model: 2\nview() { [=>] : { mark: dot, x: model * t, y: t }, }\n';
+    for (final at in [1, 2]) {
+      final result = await core.scene(jsonEncode({'source': source, 'at': '$at', 'query': 'view'}));
+      expect(result, isA<Responded>());
+      expect(
+        jsonDecode((result as Responded).json),
+        {
+          'visn_scene': 0,
+          'diagnostics': [],
+          'marks': [containsPair('x', containsPair('value', containsPair('key', '${2 * at}')))],
+        }.entries.fold<Matcher>(anything, (m, e) => allOf(m, containsPair(e.key, e.value))),
+      );
+    }
+  });
 }

@@ -15,3 +15,4 @@ crate-type = ["cdylib", "rlib"]
 # rayon to the binary for nothing. Without it the same build serves wasm32, which has no threads.
 isn = { git = "https://github.com/umayl/isn", rev = "fe6c7b3429b045fc84d68c23d5746e315f50cb98", default-features = false }
 serde_json = "1"
+visn = { git = "https://github.com/umayl/visn", rev = "7b0df5fb556cf39f634d606e55d32c19b9f7f4fb" }

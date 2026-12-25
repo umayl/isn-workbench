@@ -11,7 +11,7 @@ extension type _Start._(JSObject _) implements JSObject {
 }
 
 extension type _Request._(JSObject _) implements JSObject {
-  external factory _Request({String request});
+  external factory _Request({String request, bool scene});
 }
 
 extension type _Reply._(JSObject _) implements JSObject {
@@ -73,10 +73,10 @@ final class _WebChannel implements Channel {
   }
 
   @override
-  Future<(int, String)> send(String request) {
+  Future<(int, String)> send(Operation operation, String request) {
     if (_closed) return Future.error(StateError('the core is closed'));
     final pending = _pending = Completer<(int, String)>();
-    _worker.postMessage(_Request(request: request));
+    _worker.postMessage(_Request(request: request, scene: operation == Operation.scene));
     return pending.future;
   }
 

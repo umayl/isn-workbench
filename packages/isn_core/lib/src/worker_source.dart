@@ -2,9 +2,9 @@
 /// only `isn_bridge.wasm`.
 ///
 /// The first message names the module's URL and is answered with `{ready}` or `{error}`. Every
-/// later message is a request, answered with the status and text of `isn_respond`. A trap, such
-/// as the browser's stack running out, leaves the instance where it stopped, so the worker answers
-/// with the trap and starts a fresh instance from the compiled module.
+/// later message is a request, answered with the status and text of `isn_respond` or `visn_respond`.
+/// A trap leaves the instance where it stopped, so the worker answers with the trap and starts
+/// a fresh instance from the compiled module.
 ///
 /// Where the browser has JavaScript Promise Integration, each read runs on a stack of its own
 /// through `WebAssembly.promising`. In Chromium that stack holds about twice as deep a recursion
@@ -17,18 +17,21 @@ const decoder = new TextDecoder();
 let module;
 let core;
 let read;
+let scene;
 
 function start() {
   core = new WebAssembly.Instance(module, {}).exports;
-  read = WebAssembly.promising ? WebAssembly.promising(core.isn_respond) : core.isn_respond;
+  const wrap = fn => WebAssembly.promising ? WebAssembly.promising(fn) : fn;
+  read = wrap(core.isn_respond);
+  scene = wrap(core.visn_respond);
 }
 
-async function respond(request) {
+async function respond(request, operation) {
   const bytes = encoder.encode(request);
   const at = core.isn_alloc(bytes.length);
   new Uint8Array(core.memory.buffer, at, bytes.length).set(bytes);
   const slots = core.isn_alloc(8);
-  const status = await read(at, bytes.length, slots, slots + 4);
+  const status = await operation(at, bytes.length, slots, slots + 4);
   const words = new DataView(core.memory.buffer);
   const out = words.getUint32(slots, true);
   const length = words.getUint32(slots + 4, true);
@@ -54,7 +57,7 @@ onmessage = async ({data}) => {
   }
   let answer;
   try {
-    answer = await respond(data.request);
+    answer = await respond(data.request, data.scene ? scene : read);
   } catch (error) {
     start();
     answer = {status: FAILED, text: String(error)};

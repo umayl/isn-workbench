@@ -10,10 +10,12 @@ abstract final class Status {
   static const failed = 101;
 }
 
+enum Operation { read, scene }
+
 /// Carries requests to the core, one at a time, and answers them off the calling isolate.
 abstract interface class Channel {
   /// The [Status] and the text that goes with it. Never called while an earlier call is pending.
-  Future<(int, String)> send(String request);
+  Future<(int, String)> send(Operation operation, String request);
 
   /// Stops the core. A read already running is not interrupted on the desktop.
   Future<void> close();

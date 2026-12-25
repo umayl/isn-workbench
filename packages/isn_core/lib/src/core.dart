@@ -10,7 +10,7 @@ sealed class Answer {
   const Answer();
 }
 
-/// The response, as `isn json` writes it on standard output (docs/json.md).
+/// A JSON response from ISN or VISN.
 final class Responded extends Answer {
   const Responded(this.json);
 
@@ -77,7 +77,7 @@ final class IsnCore {
   final Channel _channel;
 
   /// The newest request that has not been sent, and the answer of the newest request.
-  String? _waiting;
+  (Operation, String)? _waiting;
   Completer<Answer>? _newest;
   bool _sending = false;
   bool _closed = false;
@@ -86,11 +86,16 @@ final class IsnCore {
   ///
   /// Completes with [Dropped] once a newer request is made, or the core is closed, before this
   /// one is answered.
-  Future<Answer> respond(String request) {
+  Future<Answer> respond(String request) => _submit(Operation.read, request);
+
+  /// Reads one VISN scene in the shape of VISN's docs/scene.md, sharing [respond]'s queue.
+  Future<Answer> scene(String request) => _submit(Operation.scene, request);
+
+  Future<Answer> _submit(Operation operation, String request) {
     if (_closed) throw StateError('the core is closed');
     _drop();
     final answer = _newest = Completer<Answer>();
-    _waiting = request;
+    _waiting = (operation, request);
     _send();
     return answer.future;
   }
@@ -117,7 +122,7 @@ final class IsnCore {
       _waiting = null;
       Answer result;
       try {
-        final (status, text) = await _channel.send(request);
+        final (status, text) = await _channel.send(request.$1, request.$2);
         result = switch (status) {
           Status.response => Responded(text),
           Status.unreadable => Unreadable(text),

@@ -1,6 +1,6 @@
 name: isn_core
 description: >-
-  The ISN core's JSON boundary, isn::api::respond, for Dart: through dart:ffi on the desktop and
+  ISN readings and VISN scenes for Dart: through dart:ffi on the desktop and
   a WebAssembly module in a Web Worker on the web.
 version: 0.1.0
 publish_to: none

@@ -5,7 +5,7 @@
 
 The ISN workbench is meant to be a live surface over [ISN](https://github.com/umayl/isn) programs: readings drawn as views written in [VISN](https://github.com/umayl/visn), a trail of every choice made in a session that can be walked back, and edits made on a drawing written back into the notation as text. It is to add no meaning of its own: everything it shows will be a reading by the ISN core, so it is being built from the core outwards, one piece at a time, along [ROADMAP IV](https://github.com/umayl/isn/blob/main/ROADMAP.md#iv-workbench). Its planned home is isn-lang.org/workbench.
 
-Only the first piece exists: the bridge. It carries the core's single host boundary, the JSON request and response of `isn json`, into Dart, on the desktop and in the browser, and no read ever runs on the isolate that asks. There is no editor, timeline, inspector, canvas or trail yet, and no screen of any kind.
+The first runnable slice opens a bundled ISN study in Chrome. Scrubbing `t` reads the study and its Orbit view at that coordinate in a Web Worker; Flutter draws the returned VISN dot. The bridge also runs on the desktop, but the app is web-only. There is no editor, inspector or trail yet. See [app/README.md](app/README.md) to run it.
 
 ## Contents
 
@@ -19,22 +19,24 @@ Only the first piece exists: the bridge. It carries the core's single host bound
 ## I. What exists
 
 ```
-native/isn_bridge/         Rust: the core's respond over a C ABI
+app/                       Flutter: a bundled study and a live Orbit view in Chrome
+native/isn_bridge/         Rust: ISN readings and VISN scenes over a C ABI
 packages/isn_core/         Dart: the same behind one interface, on the desktop and the web
 .github/workflows/ci.yml   the Rust and Dart tests, on Linux, Windows and macOS
 ```
 
 ### I.A. The bridge: `native/isn_bridge`
 
-The ISN core meets a host at one function, `isn::api::respond`. It takes a request in the shape of the core's [docs/json.md](https://github.com/umayl/isn/blob/fe6c7b3429b045fc84d68c23d5746e315f50cb98/docs/json.md) and returns the response, and `isn json` is the same function on standard input and output. The bridge exports it as three C functions, so dart:ffi on the desktop and JavaScript on the web call it without generated glue. One crate builds both the native library and the `wasm32-unknown-unknown` module.
+The ISN core meets a host at `isn::api::respond`. It takes a request in the shape of the core's [docs/json.md](https://github.com/umayl/isn/blob/fe6c7b3429b045fc84d68c23d5746e315f50cb98/docs/json.md) and returns the response, and `isn json` is the same function on standard input and output. VISN reads a view with `visn::scene`, documented in [docs/scene.md](https://github.com/umayl/visn/blob/7b0df5fb556cf39f634d606e55d32c19b9f7f4fb/docs/scene.md). Both share an ABI that dart:ffi on the desktop and JavaScript on the web call without generated glue. One crate builds both the native library and the `wasm32-unknown-unknown` module.
 
 | Function | What it does |
 | --- | --- |
 | `isn_respond(request, len, out, out_len) -> i32` | Answers `len` bytes of UTF-8 JSON. It returns `0` with the response, `2` with the line `isn json` prints for a request it cannot read, or `101` with the message if the core panicked. The text is left in `*out` and `*out_len`, which need not be aligned. |
+| `visn_respond(request, len, out, out_len) -> i32` | Reads a VISN view at one coordinate and returns a scene, using the same ABI. |
 | `isn_alloc(len)` | Gives `len` zeroed bytes to write a request into. A WebAssembly host can reach only memory the module hands out. |
 | `isn_free(ptr, len)` | Releases bytes from either of the other two. |
 
-* **Pinned.** `Cargo.toml` takes the core from `umayl/isn` at rev `fe6c7b3`, without its `parallel` feature. `respond` reads one coordinate, and without rayon the same build serves wasm32, which has no threads.
+* **Pinned.** `Cargo.toml` takes the core from `umayl/isn` at rev `fe6c7b3`, without its `parallel` feature, and VISN from `umayl/visn` at rev `7b0df5f`. Without rayon the same build serves wasm32, which has no threads.
 * **Checked byte for byte.** `packages/isn_core/test/fixtures/json.md` is a copy of docs/json.md. `tests/docs_json.rs` compares it with the file inside the pinned core, found through `cargo metadata`, so moving the pin without copying the file again fails.
 * **Checked field for field.** The same tests send each of the file's 20 requests through `isn_respond` and compare the answer, as JSON, with the response printed under it. A request `isn json` cannot read must give status 2 and the exact line from docs/json.md VIII. A byte order mark is skipped, as `isn json` skips it.
 
@@ -45,6 +47,7 @@ One interface. A conditional import picks the transport: `dart:ffi` on the deskt
 ```dart
 static Future<IsnCore> open({String? module}); // throws IsnCoreUnavailable if it cannot load
 Future<Answer> respond(String request);         // a request in the shape of docs/json.md
+Future<Answer> scene(String request);           // a request in the shape of docs/scene.md
 Future<void> close();                           // drops what is not answered yet
 ```
 
@@ -52,7 +55,7 @@ Future<void> close();                           // drops what is not answered ye
 
 | `Answer` | When |
 | --- | --- |
-| `Responded(json)` | The response, as `isn json` writes it on standard output. |
+| `Responded(json)` | The response, as `isn json` or `visn scene` writes it on standard output. |
 | `Unreadable(reason)` | The request itself cannot be read: the line `isn json` prints when it exits with 2. |
 | `Failed(message)` | The core stopped without a response: it panicked, or on the web its module trapped. |
 | `Dropped()` | A newer request was made, or the core was closed, before this one was answered. |
@@ -61,7 +64,7 @@ Future<void> close();                           // drops what is not answered ye
 
 **Off the isolate that asks.**
 
-* **Desktop:** a helper isolate opens the native library and calls `isn_respond` through dart:ffi.
+* **Desktop:** a helper isolate opens the native library and calls `isn_respond` or `visn_respond` through dart:ffi.
 * **Web:** a Web Worker holds the WebAssembly module. The worker starts from JavaScript inlined in the package, so a host serves only `isn_bridge.wasm`. Where the browser has JavaScript Promise Integration (JSPI), each read runs on a stack of its own through `WebAssembly.promising`. After a trap the worker answers `Failed` and starts a fresh instance for the next request.
 * **Tested:** while the core reads `count` at 300, the calling isolate's event loop counts its own turns, and the test fails if none came between the request and its answer.
 
@@ -144,7 +147,7 @@ dart test -p vm
 Formatted 15 files (0 changed) in 0.09 seconds.
 No issues found!
 native: …\packages\isn_core\build\isn_bridge.dll
-+8: All tests passed!
++9: All tests passed!
 ```
 
 **Dart on the web**, in `packages/isn_core`, on Linux, compiled by dart2js and then by dart2wasm:
@@ -158,8 +161,8 @@ dart test -p chrome -c dart2wasm
 
 ```
 web: …\packages\isn_core\build\isn_bridge.wasm
-+8 ~1: 1 skipped test.
-+8 ~1: All other tests passed!
++9 ~1: 1 skipped test.
++9 ~1: All other tests passed!
 ```
 
 Both web runs end with those two lines. The skipped test is the depth probe of IV. `tool/build_bridge.dart` builds both targets when given no argument, and follows `CARGO_TARGET_DIR`. Edge, which is Chromium, passes the same way with `dart test -p edge`, or with `CHROME_EXECUTABLE` pointing at `msedge.exe`.
@@ -208,7 +211,7 @@ The core has no way to stop a read early. A superseded read runs to its end, occ
 | Repository | Holds | Relation |
 | --- | --- | --- |
 | [umayl/isn](https://github.com/umayl/isn) | The notation's specification, its Rust core with `isn json` and docs/json.md, and the roadmap. The README's [XI.C](https://github.com/umayl/isn#xic-the-workbench) describes the workbench. | The bridge depends on it at a pinned rev, and copies docs/json.md as its contract. |
-| [umayl/visn](https://github.com/umayl/visn) | VISN: views written in ISN's own syntax, read into scenes a renderer draws without knowing ISN. | Not used yet. The workbench's canvas is planned to draw its scenes. |
+| [umayl/visn](https://github.com/umayl/visn) | VISN: views written in ISN's own syntax, read into scenes a renderer draws without knowing ISN. | The bridge depends on it at a pinned rev. The workbench draws its Orbit scene. |
 | [umayl/isn-workbench](https://github.com/umayl/isn-workbench) | This repository: the bridge, and the workbench as it is built. | |
 
 ## VI. License

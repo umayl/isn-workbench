@@ -1,7 +1,4 @@
-//! The ISN core's JSON boundary, `isn::api::respond`, as three C functions. A request in the shape
-//! of the core's docs/json.md goes in; the response, or the reason the request cannot be read,
-//! comes out. dart:ffi calls them on the desktop and JavaScript calls them on the web, so neither
-//! needs generated glue.
+//! The ISN and VISN JSON boundaries as a C ABI shared by Dart FFI and WebAssembly.
 
 use isn::api::{Request, respond};
 use std::panic::catch_unwind;
@@ -15,12 +12,21 @@ pub const PANICKED: i32 = 101;
 
 /// Answers one request as `isn json` does: the response, or why the request cannot be read.
 pub fn answer(request: &[u8]) -> Result<String, String> {
-    let request = request
-        .strip_prefix("\u{feff}".as_bytes())
-        .unwrap_or(request);
     let req: Request =
-        serde_json::from_slice(request).map_err(|e| format!("invalid request: {e}"))?;
+        serde_json::from_slice(json_bytes(request)).map_err(|e| format!("invalid request: {e}"))?;
     Ok(serde_json::to_string(&respond(&req)).expect("a response serializes"))
+}
+
+fn answer_scene(request: &[u8]) -> Result<String, String> {
+    let req: visn::Request =
+        serde_json::from_slice(json_bytes(request)).map_err(|e| format!("invalid request: {e}"))?;
+    Ok(serde_json::to_string(&visn::scene(&req)).expect("a scene serializes"))
+}
+
+fn json_bytes(request: &[u8]) -> &[u8] {
+    request
+        .strip_prefix("\u{feff}".as_bytes())
+        .unwrap_or(request)
 }
 
 /// Answers the `len` bytes of UTF-8 JSON at `request`, and returns [`RESPONSE`], [`UNREADABLE`]
@@ -37,6 +43,31 @@ pub unsafe extern "C" fn isn_respond(
     len: usize,
     out: *mut *mut u8,
     out_len: *mut usize,
+) -> i32 {
+    unsafe { reply(request, len, out, out_len, answer) }
+}
+
+/// Answers a request in the shape of VISN's docs/scene.md, with the same ABI as [`isn_respond`].
+///
+/// # Safety
+///
+/// `request` points at `len` readable bytes, or `len` is 0. `out` and `out_len` are writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn visn_respond(
+    request: *const u8,
+    len: usize,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    unsafe { reply(request, len, out, out_len, answer_scene) }
+}
+
+unsafe fn reply(
+    request: *const u8,
+    len: usize,
+    out: *mut *mut u8,
+    out_len: *mut usize,
+    answer: fn(&[u8]) -> Result<String, String>,
 ) -> i32 {
     let request = if len == 0 {
         &[][..]

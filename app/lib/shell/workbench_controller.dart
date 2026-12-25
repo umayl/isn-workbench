@@ -24,6 +24,7 @@ final class WorkbenchController implements WorkbenchSession {
     required StudyEngine engine,
     required TrailStore trail,
     required TrailContext initial,
+    String initialLabel = 'Opened study',
     Duration editPause = const Duration(milliseconds: 250),
   }) async {
     final study = initial.model.study;
@@ -35,7 +36,7 @@ final class WorkbenchController implements WorkbenchSession {
         kind: TrailKind.initial,
         context: initial,
         reverts: null,
-        label: 'Opened study',
+        label: initialLabel,
         touched: const <SourceRange>[],
       );
       await trail.append(study, root);
@@ -65,6 +66,9 @@ final class WorkbenchController implements WorkbenchSession {
   AxisCoordinate _selected;
   Draft _draft;
   ReadFrame? _frame;
+  ViewState? _preview;
+  ReadFrame? _previewFrame;
+  OrbitOffer? _orbitOffer;
   Set<SourceRange>? _affected;
   int _revision;
   int _ticket = 0;
@@ -79,9 +83,17 @@ final class WorkbenchController implements WorkbenchSession {
     frame: _frame,
     trail: _trail,
     staleMarks: _staleMarks(),
-    preview: null,
-    orbitOffer: null,
+    preview: _preview,
+    orbitOffer: _orbitOffer,
   );
+
+  ReadFrame? get previewFrame => _previewFrame;
+
+  void offerOrbitBindings(OrbitOffer offer) {
+    if (offer.revision != _displayed.model.id) return;
+    _orbitOffer = offer;
+    _emit();
+  }
 
   @override
   Stream<WorkbenchState> get changes => _changes.stream;
@@ -98,6 +110,9 @@ final class WorkbenchController implements WorkbenchSession {
         () =>
             _append(TrailKind.observation, _displayed, label, touched: touched),
       ),
+      PreviewView(:final view) => _write(() => _previewView(view)),
+      ChooseView(:final view) => _write(() => _chooseView(view)),
+      AcceptOrbitBindings(:final offer) => _write(() => _acceptOrbit(offer)),
       _ => Future.error(
         UnsupportedError('No handler for ${action.runtimeType}'),
       ),
@@ -158,16 +173,76 @@ final class WorkbenchController implements WorkbenchSession {
       view: previous.view,
       coordinate: coordinate,
     );
-    final result = await _read(context);
-    if (_closed ||
+    bool superseded() =>
+        _closed ||
         scrub != _scrub ||
         _displayed.model != previous.model ||
-        _displayed.view != previous.view) {
+        _displayed.view != previous.view;
+    try {
+      final result = await _read(context);
+      if (superseded()) return;
+      _displayed = context;
+      _frame = result;
+      _emit();
+    } catch (_) {
+      if (!superseded()) rethrow;
+    }
+  }
+
+  Future<void> _previewView(ViewState? view) async {
+    _preview = view;
+    _previewFrame = null;
+    if (view == null) _orbitOffer = null;
+    _emit();
+    if (view == null) return;
+    final context = (
+      model: _displayed.model,
+      view: view,
+      coordinate: _selected,
+    );
+    _previewFrame = await _read(context);
+    _emit();
+  }
+
+  Future<void> _chooseView(ViewState view) async {
+    if (view == _displayed.view) {
+      await _previewView(null);
       return;
     }
+    ++_scrub;
+    final context = (
+      model: _displayed.model,
+      view: view,
+      coordinate: _selected,
+    );
+    final result = await _read(context);
+    await _append(TrailKind.observation, context, view.label, notify: false);
     _displayed = context;
     _frame = result;
+    _preview = null;
+    _previewFrame = null;
+    _orbitOffer = null;
     _emit();
+  }
+
+  Future<void> _acceptOrbit(String id) async {
+    final offer = _orbitOffer;
+    final view = _preview;
+    if (offer == null ||
+        view == null ||
+        offer.id != id ||
+        offer.view != view.id ||
+        offer.revision != _displayed.model.id) {
+      throw StateError('This Orbit offer is no longer current');
+    }
+    await _chooseView((
+      id: view.id,
+      label: view.label,
+      source: view.source,
+      query: view.query,
+      origin: view.origin,
+      acceptedBindings: offer,
+    ));
   }
 
   Future<void> _edit(String source) async {
@@ -240,12 +315,22 @@ final class WorkbenchController implements WorkbenchSession {
         view: _displayed.view,
         coordinate: _selected,
       );
-      final result = await _read(context);
+      final ReadFrame result;
+      try {
+        result = await _read(context);
+      } catch (_) {
+        if (_closed || generation != _draft.generation) return;
+        if (context.coordinate.key != _selected.key) continue;
+        rethrow;
+      }
       if (_closed || generation != _draft.generation) return;
       if (context.coordinate.key != _selected.key) continue;
       await _append(kind, context, label, reverts: reverts, notify: false);
       _displayed = context;
       _frame = result;
+      _preview = null;
+      _previewFrame = null;
+      _orbitOffer = null;
       if (generation == _draft.generation) _restoreDraft(model);
       _emit();
       if (_selected.key != context.coordinate.key) await _scrubTo(_selected);
@@ -283,8 +368,9 @@ final class WorkbenchController implements WorkbenchSession {
 
   Future<void> _returnTo(TrailId id) async {
     final node = _trail.nodes[id];
-    if (node == null)
+    if (node == null) {
       throw ArgumentError.value(id, 'node', 'Unknown trail node');
+    }
     ++_scrub;
     final result = await _read(node.context);
     await _store.moveCursor(node.context.model.study, id);
@@ -293,6 +379,9 @@ final class WorkbenchController implements WorkbenchSession {
     _selected = node.context.coordinate;
     _displayed = node.context;
     _frame = result;
+    _preview = null;
+    _previewFrame = null;
+    _orbitOffer = null;
     _restoreDraft(node.context.model);
     _emit();
   }

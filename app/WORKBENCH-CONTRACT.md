@@ -119,3 +119,33 @@ or replace the frame. The test reads source verbatim and exercises the
 public session seam, not private widget state or mocked coordinates.
 Run it from `app` with `flutter test test/contracts` after building the
 native bridge. A package is not accepted against a separate demo shell.
+
+The browser counterpart, `app/test/contracts/browser_journey.mjs`, drives
+the public editor, scrubber, Study menu and trail in an isolated Chrome
+context against the served web build. For local runs, set `WORKBENCH_URL`
+and `WORKBENCH_CDP` if not using localhost ports 8483 and 9340.
+
+## Site handoff (§79)
+
+The site uses an ordinary, same-tab `<a href>` to `/workbench/`, with
+URL-encoded query fields:
+
+- `snapshot`: `/examples/snapshots/<40-character commit SHA>/<path>.json`.
+- `t`: the exact coordinate expression, not a rounded number.
+- `view`: the identifier of an authored view in the snapshot.
+- `bindings`: an optional JSON object mapping names to exact ISN
+  expressions. Omitted names remain unbound.
+- `return`: the same-origin path and fragment of the source example.
+
+The v1 snapshot contains `version`, `revision`, `path`, `title`, verbatim
+`source`, `readingQuery`, and `views` (objects with `id`, `label`, `source`,
+and `query`). Workbench opens a fresh study at `t` without changing the
+snapshot, and never writes back to the site. The link does not carry
+arbitrary source or invoke a third-party URL.
+
+“Return to example” uses `history.back()` when the browser exposes a
+matching preceding entry for the page. Otherwise it navigates
+to the supplied anchor with `t` in its URL. The site owns exact coordinate
+restoration on `pageshow` and when loading that fallback URL.
+Flutter does not add an internal browser-history entry for this screen;
+ordinary browser Back leaves the workbench.

@@ -5,7 +5,7 @@
 
 The ISN workbench is meant to be a live surface over [ISN](https://github.com/umayl/isn) programs: readings drawn as views written in [VISN](https://github.com/umayl/visn), a trail of every choice made in a session that can be walked back, and edits made on a drawing written back into the notation as text. It is to add no meaning of its own: everything it shows will be a reading by the ISN core, so it is being built from the core outwards, one piece at a time, along [ROADMAP IV](https://github.com/umayl/isn/blob/main/ROADMAP.md#iv-workbench). Its planned home is isn-lang.org/workbench.
 
-The first runnable slice opens a bundled ISN study in Chrome. Scrubbing `t` reads the study and its Orbit view at that coordinate in a Web Worker; Flutter draws the returned VISN dot. The bridge also runs on the desktop, but the app is web-only. There is no editor, inspector or trail yet. See [app/README.md](app/README.md) to run it.
+The Flutter app opens a bundled falling-ball study. A Web Worker reads the study and its VISN view to draw the trajectory, the current reading, and an authored gap. The shell has live notation editing, a scrubber, playback, view switching, and a session trail. Some package adapters are still provisional. See [app/README.md](app/README.md) to run it and [the package contract](app/WORKBENCH-CONTRACT.md) for integration details.
 
 ## Contents
 

@@ -1,17 +1,23 @@
 # ISN workbench
 
-The browser opens the bundled **Falling ball** study. Scrub `t` from 0 to 5
+The browser opens the bundled **Falling ball** study. Scrub `t` from 0 to 3
 seconds by dragging or tapping the slider, or tab to it and use:
 
 - Arrow keys: 0.01 second.
-- Page Up / Page Down: 0.5 second, one tenth of this study's extent.
+- Page Up / Page Down: 0.3 second, one tenth of this study's extent.
 - Home / End: the first or last coordinate.
 
 The workbench defaults to its built-in dark theme. The instrument
 fits the viewport without scrolling the page. On narrow screens the
-notation moves below it, or opens from **ISN source** on short screens.
+notation opens from **Study → ISN source**.
 Only overflowing regions scroll; wheel scrolling has no added animation
 when the operating system requests reduced motion.
+
+With the canvas focused, use Space to play or pause, and `+`/`−` to zoom.
+Playback waits for each reading; with reduced motion, **Step coordinate**
+moves by 0.01 second instead. Right-click, long-press, or use the labelled
+view menu to preview Orbit or Lanes. **Use for this study** commits the
+view without editing the model.
 
 ## Run in Chrome
 
@@ -36,6 +42,10 @@ including its `isn_bridge.wasm` next to `index.html`.
 
 For `flutter test`, first run `dart run tool\build_bridge.dart native` from
 `packages\isn_core`. The scrub test uses the actual native bridge.
+With a web build served on port 8483 and a test Chrome instance listening
+for debugging on port 9340, run `node test\contracts\browser_journey.mjs`
+exercises the live editor, Undo, trail return, branching, and view switch.
+Add `--site` to test a local pinned site example and both return paths.
 
 ## Export built-in tokens for the site
 
@@ -53,28 +63,23 @@ does not write a browser preference or link the two surfaces.
 
 ## What is being read
 
-[`falling-ball.isn`](assets/studies/falling-ball.isn) uses the published
-[VISN example's](https://github.com/umayl/visn/blob/7b0df5fb556cf39f634d606e55d32c19b9f7f4fb/docs/scene.md#i-a-first-scene)
-`height(t) = 10 − t` on the closed interval `[0, 5]`. The study includes the
-upstream Orbit view formula and explicitly binds its two inputs: `r = 10`, the
-maximum height on that interval, and `turn ≈ 2π / 5`, one revolution across the
-five-second extent. The source literally defines `turn: 2·π/5` using
-its own explicitly approximate decimal binding for `π`. The scrubber's
-0.01-second steps are input resolution, not samples or precomputed frames.
+The source in [`falling_ball.dart`](lib/canvas/falling_ball.dart) uses a
+bounded, recursive bounce and an independently scoped `seen` stream.
+The bundled Orbit view authors its radius, track offset and angular range
+explicitly. Flutter fits the path returned by VISN; it does not compute
+the orbit. A separate worker samples the floor and both tracks at
+0.05-second intervals for drawing. The scrubber queries the actual
+selected coordinate at 0.01-second resolution, not the path samples.
+The initial exact height is `0.30625` at `2.25` seconds.
 
-For each selected coordinate, a Web Worker calls the actual Rust wasm
-module: `IsnCore.scene` queries `orbit(height)` for the coordinate and dot,
-and `IsnCore.respond` reads `height` at the same `t`. Flutter draws the
-returned x/y on equal scales, positive y upwards. The camera fits the
-proven extent `±(r + max(height)) = ±20` on both axes plus the size of the
-dot; the grid interval is `r`. Approximate readouts are formatted to two
-decimal places without rounding the coordinates sent to the renderer.
-The dot's screen size is presentation only: the view does not write a
-`size`. While a new reading is outstanding, the display holds the last
-returned coordinate, readouts and dot together. Only the newest answer
-replaces them, without a progress message. An error replaces the plot with
-a retry. This slice does not sample or draw the orbit path.
+While a scrub read is pending, the last completed reading remains in
+place without a progress message. The editor preserves the draft's exact
+source text. Until a broken draft recovers, the last valid revision stays
+on the canvas, and the editor links to its errors.
 
-This slice does not include a trail, autoplay, editing, importing studies,
-stream spread, persistence, or app settings. It does not decide whether
-scrubbing should create a trail entry.
+The temporary trail keeps model edits and observations for the open
+session. Undo appends a reversing edit; trail return restores a node
+without erasing later choices. The persistent store, full editor,
+repository intake, solvers, and full Settings are separate packages not
+yet connected to the shell. See [the contract](WORKBENCH-CONTRACT.md) for
+the site handoff, ownership, and acceptance journey.

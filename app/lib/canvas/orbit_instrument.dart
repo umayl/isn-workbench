@@ -454,7 +454,11 @@ final class _OrbitPainter extends CustomPainter {
     final label = TextPainter(
       text: TextSpan(
         text: value,
-        style: TextStyle(fontSize: 12, color: color),
+        style: TextStyle(
+          fontFamily: palette.notationFont,
+          fontSize: 12,
+          color: color,
+        ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();

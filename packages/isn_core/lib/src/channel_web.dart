@@ -7,8 +7,38 @@ import 'channel.dart';
 import 'worker_source.dart';
 
 extension type _Start._(JSObject _) implements JSObject {
-  external factory _Start({String module});
+  external factory _Start({JSObject compiled});
 }
+
+@JS('WebAssembly.compileStreaming')
+external JSPromise<JSObject> _compileStreaming(web.Response source);
+
+@JS('WebAssembly.compile')
+external JSPromise<JSObject> _compileBytes(JSArrayBuffer bytes);
+
+/// Each module's compilation, by URL: a page compiles a module once, however many cores it opens.
+final _modules = <String, Future<JSObject>>{};
+
+/// The `WebAssembly.Module` at [url], compiled while it downloads when the host serves it as
+/// `application/wasm`. A failed compilation is forgotten, so a later open tries again.
+Future<JSObject> _compile(String url) => _modules.putIfAbsent(url, () async {
+  try {
+    final response = await web.window.fetch(url.toJS).toDart;
+    if (!response.ok) {
+      throw IsnCoreUnavailable('$url: ${response.status} ${response.statusText}');
+    }
+    final type = response.headers.get('content-type') ?? '';
+    return type.startsWith('application/wasm')
+        ? await _compileStreaming(response).toDart
+        : await _compileBytes(await response.arrayBuffer().toDart).toDart;
+  } on IsnCoreUnavailable {
+    _modules.remove(url);
+    rethrow;
+  } on Object catch (error) {
+    _modules.remove(url);
+    throw IsnCoreUnavailable('$url: $error');
+  }
+});
 
 extension type _Request._(JSObject _) implements JSObject {
   external factory _Request({String request, bool scene});
@@ -21,14 +51,16 @@ extension type _Reply._(JSObject _) implements JSObject {
   external String? get text;
 }
 
-/// Starts the worker and has it compile the module at [module], resolved against the page.
+/// Starts a worker on the module at [module], resolved against the page. The page compiles the
+/// module once and hands it to every worker, which only instantiates it.
 Future<Channel> openChannel(String? module) async {
   final url = Uri.base.resolve(module ?? 'isn_bridge.wasm').toString();
+  final compiled = await _compile(url);
   final script = web.URL.createObjectURL(
     web.Blob([workerSource.toJS].toJS, web.BlobPropertyBag(type: 'text/javascript')),
   );
   final channel = _WebChannel(web.Worker(script.toJS), script);
-  channel._worker.postMessage(_Start(module: url));
+  channel._worker.postMessage(_Start(compiled: compiled));
   try {
     await channel._started.future;
   } on Object {

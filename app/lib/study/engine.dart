@@ -10,6 +10,7 @@ import '../contracts/workbench.dart';
 import '../intake/intake_issue.dart';
 import '../intake/layers.dart';
 import 'composition.dart';
+import 'export.dart';
 import 'reading_notation.dart';
 
 typedef _Json = Map<String, dynamic>;
@@ -50,26 +51,23 @@ abstract final class StudyCodes {
 /// host cannot finish, such as one that exhausts the browser's stack, is an error reading with a
 /// [StudyCodes.coreStopped] diagnostic, never a value.
 final class IsnStudyEngine implements StudyEngine {
-  IsnStudyEngine(this._reads, this._checks, {this.budget});
+  IsnStudyEngine(this._reads, this._checks, {this.budget, this.module});
 
-  /// Opens two lines of the core, one for reads and one for draft checks. [module] is as for
-  /// [IsnCore.open].
+  /// Opens two lines of the core at once, reading on the first ready and checking drafts on the
+  /// other. [module] is as for [IsnCore.open].
   static Future<IsnStudyEngine> open({String? module, int? budget}) async {
-    final reads = await IsnCore.open(module: module);
-    try {
-      return IsnStudyEngine(
-        reads,
-        await IsnCore.open(module: module),
-        budget: budget,
-      );
-    } on Object {
-      await reads.close();
-      rethrow;
-    }
+    final [reads, checks] = await IsnCore.openAll(2, module: module);
+    return IsnStudyEngine(reads, checks, budget: budget, module: module);
   }
 
   final IsnCore _reads;
   final IsnCore _checks;
+
+  /// Where [IsnCore.open] finds the core for the export line.
+  final String? module;
+
+  /// A line of its own for exports, opened on the first, so an export never drops a read.
+  Future<IsnCore>? _exports;
 
   /// The most steps the coordinate and each read may take; a read that needs more is
   /// [ReadingKind.unfinished]. `null` reads without limit. It is the host's budget, so a retry
@@ -91,7 +89,57 @@ final class IsnStudyEngine implements StudyEngine {
   Future<void> get speculation => _speculation;
 
   Future<void> close() async {
-    await Future.wait([_reads.close(), _checks.close()]);
+    final exports = _exports;
+    await Future.wait([
+      _reads.close(),
+      _checks.close(),
+      if (exports != null)
+        exports.then((line) => line.close(), onError: (_) {}),
+    ]);
+  }
+
+  /// Every stream [context]'s model defines, read at its coordinate, with the core's exact values.
+  /// A newer export supersedes this one with [StudySuperseded].
+  Future<ExportedFrame> exportAt(TrailContext context) async =>
+      (await exportOver(context, [context.coordinate.key])).single;
+
+  /// Every stream [context]'s model defines, read at each of [coordinates] in order. A newer
+  /// export supersedes this one with [StudySuperseded].
+  Future<List<ExportedFrame>> exportOver(
+    TrailContext context,
+    List<String> coordinates,
+  ) async {
+    final line = await (_exports ??= IsnCore.open(module: module));
+    Future<_Json> ask(String request) async {
+      final answer = await _ask(line, _Kind.read, request);
+      if (answer is Dropped) throw const StudySuperseded('export');
+      final diagnostics = _Diagnostics(Composition.of(const []));
+      final json = _decode(answer, 'isn_json', diagnostics, 'the export');
+      if (json == null) throw StateError(diagnostics.list.first.message);
+      return json;
+    }
+
+    final Composition composition;
+    final Composition model;
+    try {
+      composition = await _contextComposition(line, context);
+      model = await _modelComposition(line, context.model);
+    } on _Dropped {
+      throw const StudySuperseded('export');
+    }
+    final names = _Outline(await ask(_outlineRequest(model.text)), model).names;
+    return [
+      for (final at in coordinates)
+        (
+          at: at,
+          readings: {
+            for (final name in names)
+              name: _exported(
+                await ask(_readRequest(composition.text, name, at)),
+              ),
+          },
+        ),
+    ];
   }
 
   /// Checks [draft] against [base]. When the draft has no errors, its frame at the view and
@@ -469,6 +517,18 @@ final class _Outline {
       ]);
 
   final List<String> names;
+}
+
+ExportedReading _exported(_Json json) {
+  final reading = json['reading'] as _Json?;
+  final value = reading?['value'] as _Json?;
+  return (
+    kind: reading?['kind'] as String? ?? 'error',
+    display: json['display'] as String? ?? '',
+    type: value?['type'] as String?,
+    value: value?['key'] as String?,
+    exact: value?['exact'] as bool?,
+  );
 }
 
 ReadingValue _reading(_Json? json, Composition composition, String name) {

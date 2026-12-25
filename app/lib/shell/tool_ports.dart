@@ -24,22 +24,12 @@ final class ShellBridgeEngine implements StudyEngine {
     String? module, {
     String readingQuery = 'height',
   }) async {
-    final cores = <IsnCore>[];
-    try {
-      for (var i = 0; i < 4; i++) {
-        cores.add(await IsnCore.open(module: module));
-      }
-      return ShellBridgeEngine._(
-        cores[0],
-        cores[1],
-        cores[2],
-        cores[3],
-        readingQuery,
-      );
-    } catch (_) {
-      await Future.wait(cores.map((core) => core.close()));
-      rethrow;
-    }
+    // Opened at once on one compilation; the first ready reads.
+    final [reading, check, scene, paths] = await IsnCore.openAll(
+      4,
+      module: module,
+    );
+    return ShellBridgeEngine._(check, reading, scene, paths, readingQuery);
   }
 
   final IsnCore _check;

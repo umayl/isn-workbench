@@ -74,6 +74,23 @@ final class IsnCore {
   /// the page. Throws [IsnCoreUnavailable] if it cannot be loaded.
   static Future<IsnCore> open({String? module}) async => IsnCore._(await openChannel(module));
 
+  /// Starts [count] cores at once, as [open] does each, listed in the order they became ready, so
+  /// the first is the one to read with first. On the web they share one compilation of the
+  /// module. If any cannot be started, those that were are closed and the error is thrown.
+  static Future<List<IsnCore>> openAll(int count, {String? module}) async {
+    final ready = <IsnCore>[];
+    try {
+      await Future.wait([
+        for (var i = 0; i < count; i++)
+          openChannel(module).then((channel) => ready.add(IsnCore._(channel))),
+      ]);
+    } on Object {
+      await Future.wait(ready.map((core) => core.close()));
+      rethrow;
+    }
+    return List.unmodifiable(ready);
+  }
+
   final Channel _channel;
 
   /// The newest request that has not been sent, and the answer of the newest request.

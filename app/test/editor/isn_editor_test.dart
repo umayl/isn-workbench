@@ -32,6 +32,7 @@ Draft _draft(
     (base: 1, generation: generation, source: source, diagnostics: diagnostics);
 
 StudyDiagnostic _error(String code, String message, int start, int end) => (
+  fixes: const <DiagnosticFix>[],
   severity: DiagnosticSeverity.error,
   code: code,
   message: message,
@@ -348,6 +349,7 @@ void main() {
       source,
       diagnostics: [
         (
+          fixes: const <DiagnosticFix>[],
           severity: DiagnosticSeverity.hint,
           code: 'long-form',
           message: 'write [0ₜ ⇒]',

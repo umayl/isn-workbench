@@ -99,6 +99,7 @@ ViewState look(VisnBase base, ModelRevision model, String stream) {
         : '${base.source}\n${bindings.join('\n')}\n',
     query: base.query(stream),
     origin: null,
+    spread: null,
     acceptedBindings: null,
   );
 }
@@ -146,6 +147,7 @@ List<ViewState> availableViews({
       source: artifact.content,
       query: _overStream(artifact.content, stream) ?? stem,
       origin: artifact,
+      spread: null,
       acceptedBindings: null,
     ));
   }

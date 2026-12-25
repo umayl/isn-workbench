@@ -25,6 +25,7 @@ final class FakeStudyEngine implements StudyEngine {
           ? const <StudyDiagnostic>[]
           : [
               (
+                fixes: const <DiagnosticFix>[],
                 severity: DiagnosticSeverity.error,
                 code: 'syntax',
                 message: 'expected an expression',
@@ -94,6 +95,7 @@ const lanes = (
   source: 'lanes() {\n  [⇒] : { mark: dot, x: t, y: height(t) },\n}\n',
   query: 'lanes()',
   origin: null,
+  spread: null,
   acceptedBindings: null,
 );
 

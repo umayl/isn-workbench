@@ -32,6 +32,7 @@ Manifest parseManifest(String document, String text) {
     final start = lineStart + line.indexOf(trimmed);
     final range = (document: document, start: start, end: start + trimmed.length);
     void error(String code, String message) => diagnostics.add((
+      fixes: const <DiagnosticFix>[],
       severity: DiagnosticSeverity.error,
       code: code,
       message: message,
@@ -58,6 +59,7 @@ Manifest parseManifest(String document, String text) {
     final key = '${file.owner}/${file.repository}/${file.path}';
     if (seen[key] case final first?) {
       diagnostics.add((
+        fixes: const <DiagnosticFix>[],
         severity: DiagnosticSeverity.error,
         code: 'manifest-repeated',
         message:
@@ -109,10 +111,7 @@ String formatManifest(Iterable<ImportArtifact> imports) => [
 ].join();
 
 /// The document name of an import in diagnostics and provenance.
-String documentOf(ImportSource source) => switch (source) {
-  PinnedRepositoryFile() => formatPinned(source),
-  LocalImportFile(:final name, :final contentId) => '$name ($contentId)',
-};
+String documentOf(ImportSource source) => importDocumentOf(source);
 
 bool sameSource(ImportSource a, ImportSource b) => switch ((a, b)) {
   (PinnedRepositoryFile a, PinnedRepositoryFile b) =>

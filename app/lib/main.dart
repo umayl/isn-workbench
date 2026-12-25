@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 
 import 'contracts/workbench.dart';
 import 'orbit_theme.dart';
+import 'preferences/preferences_scope.dart';
+import 'preferences/preferences_store.dart';
+import 'preferences/workbench_theme.dart';
 import 'shell/site_example.dart';
 import 'shell/tool_ports.dart';
 import 'shell/workbench_screen.dart';
@@ -26,7 +29,10 @@ class WorkbenchApp extends StatefulWidget {
 }
 
 class _WorkbenchAppState extends State<WorkbenchApp> {
-  final _preferences = TemporaryPreferences();
+  final _store = loadBuiltInThemes().then(
+    (themes) =>
+        LocalPreferencesStore.open(light: themes.light, dark: themes.dark),
+  );
   final _intake = TemporaryIntake();
   late final _trail = widget.trail ?? PersistentTrailStore.platform();
   final _themes = Future.wait([
@@ -36,63 +42,68 @@ class _WorkbenchAppState extends State<WorkbenchApp> {
 
   @override
   void dispose() {
-    unawaited(_preferences.close());
+    unawaited(_store.then((store) => store.dispose()));
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => FutureBuilder(
-    future: _themes,
-    builder: (context, themeResult) => StreamBuilder(
-      stream: _preferences.changes,
-      initialData: _preferences.current,
-      builder: (context, preferenceResult) {
-        final themes = themeResult.data;
-        final light = switch (preferenceResult.data?.theme) {
-          BuiltInTheme(scheme: BuiltInScheme.light) => true,
-          _ => false,
-        };
-        final palette = themes == null
-            ? null
-            : light
-            ? themes.first
-            : themes.last;
+    future: Future.wait([_themes, _store]),
+    builder: (context, loaded) {
+      final themes = loaded.data?.first as List<OrbitTheme>?;
+      final store = loaded.data?.last as LocalPreferencesStore?;
+      if (themes == null || store == null) {
         return MaterialApp(
-          title: 'ISN workbench',
           debugShowCheckedModeBanner: false,
-          theme: themes?.first.material,
-          darkTheme: themes?.last.material,
-          themeMode: light ? ThemeMode.light : ThemeMode.dark,
-          builder: (context, child) {
-            final data = MediaQuery.of(context);
-            return MediaQuery(
-              data: data.copyWith(
-                disableAnimations:
-                    data.disableAnimations ||
-                    (preferenceResult.data?.reduceMotion ?? false),
+          home: Scaffold(
+            body: Center(
+              child: Text(
+                loaded.hasError
+                    ? 'Could not load the workbench theme.'
+                    : 'Opening the workbench?',
               ),
-              child: child!,
-            );
-          },
-          home: palette == null
-              ? Scaffold(
-                  body: Center(
-                    child: Text(
-                      themeResult.hasError
-                          ? 'Could not load the workbench theme.'
-                          : 'Opening the workbench…',
-                    ),
-                  ),
-                )
-              : WorkbenchScreen(
-                  palette: palette,
-                  module: widget.module,
-                  preferences: _preferences,
-                  intake: _intake,
-                  trail: _trail,
-                ),
+            ),
+          ),
         );
-      },
-    ),
+      }
+      return StreamBuilder(
+        stream: store.changes,
+        initialData: store.current,
+        builder: (context, preferenceResult) {
+          final light = switch (preferenceResult.data?.theme) {
+            BuiltInTheme(scheme: BuiltInScheme.light) => true,
+            _ => false,
+          };
+          return MaterialApp(
+            title: 'ISN workbench',
+            debugShowCheckedModeBanner: false,
+            theme: themes.first.material,
+            darkTheme: themes.last.material,
+            themeMode: light ? ThemeMode.light : ThemeMode.dark,
+            builder: (context, child) {
+              final data = MediaQuery.of(context);
+              return PreferencesScope(
+                store: store,
+                child: MediaQuery(
+                  data: data.copyWith(
+                    disableAnimations:
+                        data.disableAnimations ||
+                        (preferenceResult.data?.reduceMotion ?? false),
+                  ),
+                  child: PreferencesThemeHost(child: child!),
+                ),
+              );
+            },
+            home: WorkbenchScreen(
+              palette: light ? themes.first : themes.last,
+              module: widget.module,
+              preferences: store,
+              intake: _intake,
+              trail: _trail,
+            ),
+          );
+        },
+      );
+    },
   );
 }

@@ -16,6 +16,7 @@ export 'study/composition.dart'
         modelDocument,
         viewDocument;
 export 'study/engine.dart';
+export 'study/export.dart';
 export 'study/playback.dart';
 export 'study/reading_notation.dart';
 

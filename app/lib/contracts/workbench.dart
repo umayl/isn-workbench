@@ -9,12 +9,31 @@ typedef SourceRange = ({String document, int start, int end});
 
 enum DiagnosticSeverity { error, warning, info, hint }
 
+/// A proved rewrite: replacing [range] with [replacement] fixes the diagnostic.
+typedef DiagnosticFix = ({String title, SourceRange range, String replacement});
+
+/// [fixes] are the core's proved rewrites, empty when it offers none. A hint
+/// carries one only when the rewrite changes no reading.
 typedef StudyDiagnostic = ({
   DiagnosticSeverity severity,
   String code,
   String message,
   SourceRange? range,
+  List<DiagnosticFix> fixes,
 });
+
+/// The one document name for an imported file, so ranges from every
+/// package compare equal: `github:owner/repo/path@sha` or `local:name#id`.
+String importDocumentOf(ImportSource source) => switch (source) {
+  PinnedRepositoryFile(
+    :final owner,
+    :final repository,
+    :final path,
+    :final sha,
+  ) =>
+    'github:$owner/$repository/$path@$sha',
+  LocalImportFile(:final name, :final contentId) => 'local:$name#$contentId',
+};
 
 typedef ModelRevision = ({
   StudyId study,
@@ -56,11 +75,14 @@ typedef OrbitOffer = ({
   List<OrbitBinding> bindings,
 });
 
+/// [spread] is VISN's scene `spread` (e.g. `{'stream': 'f', 'index': 'row'}`),
+/// drawing one row per stream; `null` draws only the view's query.
 typedef ViewState = ({
   String id,
   String label,
   String source,
   String query,
+  Map<String, String>? spread,
   ImportArtifact? origin,
   OrbitOffer? acceptedBindings,
 });

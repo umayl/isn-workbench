@@ -24,22 +24,12 @@ final class ShellBridgeEngine implements StudyEngine {
     String? module, {
     String readingQuery = 'height',
   }) async {
-    final cores = <IsnCore>[];
-    try {
-      for (var i = 0; i < 4; i++) {
-        cores.add(await IsnCore.open(module: module));
-      }
-      return ShellBridgeEngine._(
-        cores[0],
-        cores[1],
-        cores[2],
-        cores[3],
-        readingQuery,
-      );
-    } catch (_) {
-      await Future.wait(cores.map((core) => core.close()));
-      rethrow;
-    }
+    // Opened at once on one compilation; the first ready reads.
+    final [reading, check, scene, paths] = await IsnCore.openAll(
+      4,
+      module: module,
+    );
+    return ShellBridgeEngine._(check, reading, scene, paths, readingQuery);
   }
 
   final IsnCore _check;
@@ -248,6 +238,7 @@ final class ShellBridgeEngine implements StudyEngine {
   ) => List.unmodifiable([
     for (final row in (json['diagnostics'] as List).cast<_Json>())
       (
+        fixes: const <DiagnosticFix>[],
         severity: DiagnosticSeverity.values.byName(row['severity'] as String),
         code: row['code'] as String,
         message: row['message'] as String,

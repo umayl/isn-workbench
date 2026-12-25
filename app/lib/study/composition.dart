@@ -25,16 +25,8 @@ String inputDocument(ModelRevision model, String name) =>
     '${model.study}:${model.id}:input:$name';
 
 /// The document of an imported file: pinned repository files by commit, local files by content.
-String importDocument(ImportArtifact artifact) => switch (artifact.source) {
-  PinnedRepositoryFile(
-    :final owner,
-    :final repository,
-    :final path,
-    :final sha,
-  ) =>
-    'github:$owner/$repository/$path@$sha',
-  LocalImportFile(:final name, :final contentId) => 'local:$name#$contentId',
-};
+String importDocument(ImportArtifact artifact) =>
+    importDocumentOf(artifact.source);
 
 /// The document of a view's source: its import when it has one.
 String viewDocument(StudyId study, ViewState view) => switch (view.origin) {

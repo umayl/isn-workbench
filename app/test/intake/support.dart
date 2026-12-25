@@ -99,6 +99,7 @@ TrailContext contextOf(
     source: '',
     query: '',
     origin: null,
+    spread: null,
     acceptedBindings: null,
   ),
   coordinate: (key: at, display: at, number: double.tryParse(at)),

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/preferences/preferences_scope.dart';
 import 'package:isn_workbench/preferences/preferences_store.dart';
@@ -128,4 +129,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.themes, hasLength(1));
     expect(store.themes.single.origin, ThemeOrigin.custom);
+  });
+
+  testWidgets('records a shortcut and refuses a bare letter', (tester) async {
+    final store = await tester.runAsync(openStore);
+    await pumpSettings(tester, store!);
+    await tester.enterText(find.byKey(const Key('settings.search')), 'search actions');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Add a shortcut for Search actions'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Bare letters'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(
+      store.keymap.bindings('actions.search').map((c) => c.id),
+      contains('Primary+Shift+J'),
+    );
+    expect(store.keymap.isCustomised('actions.search'), isTrue);
   });}

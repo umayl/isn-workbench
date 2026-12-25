@@ -10,3 +10,6 @@ String get bridge => File(
 ).absolute.path;
 
 Future<String> fixture(String name) => File('test/fixtures/$name').readAsString();
+
+/// Whether the tests run in a browser.
+const onTheWeb = false;

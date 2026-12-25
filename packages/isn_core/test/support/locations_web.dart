@@ -12,3 +12,6 @@ Future<String> fixture(String name) async {
   if (!response.ok) throw StateError('fixtures/$name: ${response.status}');
   return (await response.text().toDart).toDart;
 }
+
+/// Whether the tests run in a browser, where the core runs in a Web Worker.
+const onTheWeb = true;

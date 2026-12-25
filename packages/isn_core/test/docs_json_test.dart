@@ -7,6 +7,13 @@ import 'package:test/test.dart';
 
 import 'support/locations.dart';
 
+/// The requests in docs/json.md, by line, that the browser cannot read yet. Each recurses deeper
+/// than the browser's stack, which the core reads on: the Unfinished example's chain is 1001 calls
+/// deep, and a worker holds about 350 of them, or about 700 through JSPI (see the depth probe).
+/// Until the core reads such chains off the engine's stack, each must fail there as a trap, so the
+/// test says when one starts passing and can leave this set.
+const tooDeepForTheBrowser = {339};
+
 /// The body of every ```json fence, with the line it starts on, as isn's tests/json.rs finds them.
 List<(int, String)> jsonFences(String text) {
   final fences = <(int, String)>[];
@@ -43,6 +50,10 @@ void main() {
       expect(fences.moveNext(), isTrue, reason: 'json.md:$line: no response after the request');
       final (wanted, response) = fences.current;
       final answer = await core.respond(body);
+      if (onTheWeb && tooDeepForTheBrowser.contains(line)) {
+        expect(answer, isA<Failed>(), reason: 'json.md:$line now reads in the browser');
+        continue;
+      }
       expect(answer, isA<Responded>(), reason: 'json.md:$line: $answer');
       expect(
         jsonDecode((answer as Responded).json),

@@ -16,6 +16,9 @@ final class Responded extends Answer {
 
   /// The response's JSON text.
   final String json;
+
+  @override
+  String toString() => 'Responded($json)';
 }
 
 /// The request itself cannot be read: the line `isn json` writes to standard error when it exits
@@ -24,6 +27,9 @@ final class Unreadable extends Answer {
   const Unreadable(this.reason);
 
   final String reason;
+
+  @override
+  String toString() => 'Unreadable($reason)';
 }
 
 /// The core stopped without a response: it panicked, or on the web its module trapped, as it does
@@ -32,12 +38,18 @@ final class Failed extends Answer {
   const Failed(this.message);
 
   final String message;
+
+  @override
+  String toString() => 'Failed($message)';
 }
 
 /// A newer request was made, or the core was closed, before this one was answered. Its response,
 /// if the core still produces one, is dropped.
 final class Dropped extends Answer {
   const Dropped();
+
+  @override
+  String toString() => 'Dropped()';
 }
 
 /// The core, answering requests in the shape of docs/json.md off the calling isolate: on a helper

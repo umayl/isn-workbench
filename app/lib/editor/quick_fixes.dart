@@ -5,6 +5,35 @@ import 'isn_lexer.dart';
 /// generated notation in README style; the rest of the source is untouched.
 typedef QuickFix = ({String title, int start, int end, String replacement});
 
+/// The fixes to offer for [diagnostic]: the core's own, when it sent any
+/// that lie in [source]; otherwise the editor's for the codes it knows.
+/// A hint is only ever fixed by the core, which proved its rewrite changes
+/// no reading.
+List<QuickFix> diagnosticFixes(
+  String source,
+  StudyDiagnostic diagnostic,
+  (int, int) range,
+  bool Function(SourceRange range) inSource,
+) {
+  final provided = <QuickFix>[
+    for (final fix in diagnostic.fixes)
+      if (inSource(fix.range) &&
+          fix.range.start >= 0 &&
+          fix.range.start <= fix.range.end &&
+          fix.range.end <= source.length)
+        (
+          title: fix.title,
+          start: fix.range.start,
+          end: fix.range.end,
+          replacement: fix.replacement,
+        ),
+  ];
+  if (provided.isNotEmpty || diagnostic.severity == DiagnosticSeverity.hint) {
+    return provided;
+  }
+  return quickFixes(source, diagnostic, range);
+}
+
 /// Fixes for the codes the core reports, computed from the exact text under
 /// the diagnostic's own range. Nothing is offered without a range.
 List<QuickFix> quickFixes(

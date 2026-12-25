@@ -536,9 +536,16 @@ class IsnEditorState extends State<IsnEditor> {
 
   void _quickFix() {
     final text = _controller.text;
+    final draft = widget.draft;
+    final test = widget.inDraft ?? (_, _) => true;
     final items = <_Item>[
       for (final d in _atCaret())
-        for (final fix in quickFixes(text, d.diagnostic, (d.start, d.end)))
+        for (final fix in diagnosticFixes(
+          text,
+          d.diagnostic,
+          (d.start, d.end),
+          (r) => draft.source == text && test(r, draft),
+        ))
           (
             label: fix.title,
             detail: d.diagnostic.code,

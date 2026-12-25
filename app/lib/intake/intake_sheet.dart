@@ -141,7 +141,13 @@ class _IntakeSheetState extends State<IntakeSheet> {
   }
 
   Future<void> _choose() async {
-    final chosen = await widget.files.chooseFiles();
+    final List<PickedFile> chosen;
+    try {
+      chosen = await widget.files.chooseFiles();
+    } on Object catch (error) {
+      if (mounted) setState(() => _problem = 'Cannot read that file: $error');
+      return;
+    }
     if (!mounted || chosen.isEmpty) return;
     setState(() {
       _files = chosen;
@@ -436,28 +442,37 @@ class _IntakeDropRegionState extends State<IntakeDropRegion> {
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.passthrough,
-    children: [
-      widget.child,
-      if (_over)
-        Positioned.fill(
-          child: IgnorePointer(
-            child: Semantics(
-              liveRegion: true,
-              child: ColoredBox(
-                color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.85),
-                child: Center(
-                  child: Text(
-                    'Drop to preview an import. Nothing applies until you choose Apply.',
-                    style: Theme.of(context).textTheme.titleMedium,
+  Widget build(BuildContext context) => (widget.files ?? localFiles).dropTarget(
+    dragging: (over) {
+      if (mounted) setState(() => _over = over);
+    },
+    dropped: (files, problems) {
+      if (mounted) widget.onDropped(files, problems);
+    },
+    child: Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        if (_over)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Semantics(
+                liveRegion: true,
+                child: ColoredBox(
+                  color: Theme.of(context).colorScheme.surface
+                      .withValues(alpha: 0.85),
+                  child: Center(
+                    child: Text(
+                      'Drop to preview an import. Nothing applies until you choose Apply.',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-    ],
+      ],
+    ),
   );
 }
 
@@ -492,8 +507,10 @@ class SolverPreviewView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('Solve with ${originLabel(preview.request.solver.source)}',
-            style: theme.textTheme.titleMedium),
+        Text(
+          'Solve with ${originLabel(preview.request.solver.source)}',
+          style: theme.textTheme.titleMedium,
+        ),
         Text(
           'At ${preview.request.context.coordinate.display}, the same coordinate before and after.',
           style: theme.textTheme.bodySmall,
@@ -574,7 +591,10 @@ class OrbitOfferView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('Offered bindings, not applied', style: theme.textTheme.titleSmall),
+        Text(
+          'Offered bindings, not applied',
+          style: theme.textTheme.titleSmall,
+        ),
         for (final binding in offer.bindings) ...[
           const SizedBox(height: 6),
           SelectableText(
@@ -594,7 +614,10 @@ class OrbitOfferView extends StatelessWidget {
           children: [
             TextButton(onPressed: onDecline, child: const Text('Not now')),
             const SizedBox(width: 8),
-            FilledButton(onPressed: onAccept, child: const Text('Accept bindings')),
+            FilledButton(
+              onPressed: onAccept,
+              child: const Text('Accept bindings'),
+            ),
           ],
         ),
       ],

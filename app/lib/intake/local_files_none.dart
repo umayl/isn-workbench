@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart';
+
 import 'local_files.dart';
 
 LocalFiles get localFiles => const _None();
@@ -30,4 +32,12 @@ final class _None implements LocalFiles {
     required void Function(List<PickedFile> files, List<String> problems)
     dropped,
   }) => () {};
+
+  @override
+  Widget dropTarget({
+    required Widget child,
+    required void Function(bool over) dragging,
+    required void Function(List<PickedFile> files, List<String> problems)
+    dropped,
+  }) => child;
 }

@@ -122,6 +122,7 @@ jobs:
         env:
           WORKBENCH_URL: http://127.0.0.1:8483/
         run: |
+          node --test test/contracts/browser_semantics_test.mjs
           # Do not mistake an unrelated server or Chrome for our test processes.
           python3 -c 'import socket; sockets = [socket.socket() for _ in range(2)]; [s.bind(("127.0.0.1", p)) for s, p in zip(sockets, (8483, 9340))]'
           python3 -m http.server 8483 --bind 127.0.0.1 --directory build/web &

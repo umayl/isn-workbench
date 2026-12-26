@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import {focusedInput, semanticRect} from './browser_semantics.mjs';
 
 const cdp = process.env.WORKBENCH_CDP ?? 'http://127.0.0.1:9340';
 const app = process.env.WORKBENCH_URL ?? 'http://localhost:8483/';
@@ -79,32 +80,6 @@ async function evalPage(fn, ...args) {
   return reply.result.value;
 }
 
-function semanticRect(pattern) {
-  const matches = [];
-  const labels = [];
-  const expression = pattern === null ? null : new RegExp(pattern);
-  function traverse(root) {
-    for (const element of root.querySelectorAll('*')) {
-      if (element.shadowRoot) traverse(element.shadowRoot);
-      if (element.tagName === 'FLT-SEMANTICS') {
-        const label = (element.getAttribute('aria-label') ?? element.textContent)
-          .trim().replace(/\s+/g, ' ');
-        if (label) labels.push(label);
-        const r = element.getBoundingClientRect();
-        if (expression?.test(label) && r.width && r.height &&
-            r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight) {
-          matches.push({label, x: r.x + r.width / 2, y: r.y + r.height / 2,
-            left: r.left, width: r.width,
-            area: r.width * r.height});
-        }
-
-      }
-    }
-  }
-  traverse(document);
-  return expression === null ? labels : matches.sort((a, b) => a.area - b.area)[0] ?? null;
-}
-
 async function waitFor(pattern) {
   const end = Date.now() + 45000;
   while (Date.now() < end) {
@@ -162,23 +137,23 @@ async function key(key, code, windowsVirtualKeyCode, modifiers = 0) {
   }
 }
 
+async function waitForInput(predicate, message) {
+  const end = Date.now() + 45000;
+  while (Date.now() < end) {
+    const active = await evalPage(focusedInput);
+    if (active && predicate(active)) return active;
+    await sleep(100);
+  }
+  assert.fail(`${message}: ${JSON.stringify(await evalPage(semanticRect, null))}`);
+}
+
 async function edit(text) {
-  const focusedInput = () => {
-    let target = document.activeElement;
-    while (target?.shadowRoot?.activeElement) target = target.shadowRoot.activeElement;
-    return target?.matches('textarea, input') ? {
-      value: target.value,
-      start: target.selectionStart,
-      end: target.selectionEnd,
-    } : null;
-  };
   if (!await evalPage(focusedInput)) {
     let editor = await evalPage(semanticRect, '^ISN source editor$');
     if (!editor) {
       await click('^Study: Falling ball$');
       await click('^ISN source$');
-      for (let i = 0; i < 20 && !await evalPage(focusedInput); i++) await sleep(50);
-      editor = await evalPage(semanticRect, '^ISN source editor$');
+      editor = await waitFor('^ISN source editor$');
     }
     if (!await evalPage(focusedInput)) {
       assert.ok(editor, 'ISN source editor is not accessible');
@@ -188,19 +163,17 @@ async function edit(text) {
           type, x, y, button: 'left', clickCount: 1,
         });
       }
-      for (let i = 0; i < 20 && !await evalPage(focusedInput); i++) await sleep(50);
     }
   }
+  await waitForInput(() => true, 'ISN source editor did not receive focus');
   assert.ok(await evalPage(focusedInput), 'ISN source editor did not receive focus');
   await key('a', 'KeyA', 65, 2);
-  for (let i = 0; i < 20; i++) {
-    const active = await evalPage(focusedInput);
-    if (active && active.start === 0 && active.end === active.value.length) break;
-    await sleep(50);
-  }
+  await waitForInput(active => active.start === 0 && active.end === active.value.length,
+    'ISN source editor did not select all source');
   await tab.send('Input.insertText', {text});
-  await sleep(100);
-  const active = await evalPage(focusedInput);
+  const active = await waitForInput(
+    active => active.value.replace(/\r/g, '') === text.replace(/\r/g, ''),
+    'ISN source editor did not accept source');
   assert.ok(active, 'ISN source editor lost focus');
   assert.equal(active.value.replace(/\r/g, ''), text.replace(/\r/g, ''));
 }

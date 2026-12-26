@@ -147,6 +147,12 @@ The browser counterpart, `app/test/contracts/browser_journey.mjs`, drives
 the public editor, scrubber, Study menu and trail in an isolated Chrome
 context against the served web build. For local runs, set `WORKBENCH_URL`
 and `WORKBENCH_CDP` if not using localhost ports 8483 and 9340.
+The journey locates both Flutter semantic nodes and labelled native inputs
+inside shadow roots: text-field accessible names can live on the native
+textarea rather than its Flutter wrapper. Editing waits for the named source
+editor's focus, full selection and exact replacement value, not elapsed
+animation time. Run the locator regressions with
+`node --test test/contracts/browser_semantics_test.mjs` from `app`.
 
 ## UI and UX review
 

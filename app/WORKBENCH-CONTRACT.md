@@ -68,7 +68,9 @@ shared test separately.
 Returning persists only the cursor and restores the selected node's
 source, inputs, view, and coordinate; it appends nothing and never
 truncates descendants. The next decision has the returned-to node as its
-parent. Keep both children.
+parent. Keep both children. A delayed single-tap preview must not reclaim
+focus or override a newer trail tap, keyboard navigation, return, cursor
+change or focus target.
 
 Model edits (including applied solvers) are distinct from ◇ observations
 such as an accepted view, an explicit probe, or an inspected empty

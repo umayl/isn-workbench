@@ -113,6 +113,7 @@ class _TrailViewState extends State<TrailView> {
   final _prefer = <TrailId, TrailId>{};
   TrailId? _anchor;
   final _keys = <TrailId, GlobalKey>{};
+  final _pendingTaps = <TrailId, FocusNode?>{};
   final _scroll = ScrollController();
   final _link = LayerLink();
   final _portal = OverlayPortalController();
@@ -145,6 +146,7 @@ class _TrailViewState extends State<TrailView> {
     super.didUpdateWidget(old);
     final graph = _graph;
     if (old.state.trail.cursor != graph.cursor) {
+      _pendingTaps.clear();
       _focused = graph.cursor;
       _anchor = null;
       WidgetsBinding.instance.addPostFrameCallback(
@@ -237,6 +239,8 @@ class _TrailViewState extends State<TrailView> {
 
   void _return(TrailId id) {
     if (id == _draftId || id == _graph.cursor) return;
+    // A single tap is deferred while Flutter waits for a possible double tap.
+    _pendingTaps.clear();
     widget.onAction(ReturnToTrail(id));
   }
 
@@ -271,6 +275,7 @@ class _TrailViewState extends State<TrailView> {
     } else {
       return KeyEventResult.ignored;
     }
+    _pendingTaps.clear();
     return KeyEventResult.handled;
   }
 
@@ -450,42 +455,58 @@ class _TrailViewState extends State<TrailView> {
       onEnter: (_) => setState(() => _hovered = id),
       onExit: (_) =>
           setState(() => _hovered = _hovered == id ? null : _hovered),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () {
-          _focus.requestFocus();
-          _focusOn(id);
+      child: Listener(
+        onPointerDown: (_) {
+          _pendingTaps.removeWhere((pendingId, _) => pendingId != id);
+          _pendingTaps[id] = FocusManager.instance.primaryFocus;
         },
-        onDoubleTap: () => _return(id),
-        child: Semantics(
-          button: !current && !draft,
-          selected: current,
-          focused: focused,
-          label: semantics,
-          onTap: current || draft ? null : () => _return(id),
-          excludeSemantics: true,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 26),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: current ? scheme.onSurface.withValues(alpha: 0.08) : null,
-              border: Border.all(
-                color: focused ? scheme.onSurface : const Color(0x00000000),
-                width: 1,
+        onPointerCancel: (_) => _pendingTaps.remove(id),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (!_pendingTaps.containsKey(id)) return;
+            final beforeTap = _pendingTaps.remove(id);
+            final focused = FocusManager.instance.primaryFocus;
+            if (focused != beforeTap && !_focus.hasFocus) {
+              return;
+            }
+            _focus.requestFocus();
+            _focusOn(id);
+          },
+          onTapCancel: () => _pendingTaps.remove(id),
+          onDoubleTap: () => _return(id),
+          child: Semantics(
+            button: !current && !draft,
+            selected: current,
+            focused: focused,
+            label: semantics,
+            onTap: current || draft ? null : () => _return(id),
+            excludeSemantics: true,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 26),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: current
+                    ? scheme.onSurface.withValues(alpha: 0.08)
+                    : null,
+                border: Border.all(
+                  color: focused ? scheme.onSurface : const Color(0x00000000),
+                  width: 1,
+                ),
+                borderRadius: BorderRadius.circular(4),
               ),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Text(
-              title,
-              maxLines: 1,
-              style: base.copyWith(
-                color: draft && widget.state.draft.diagnostics.isNotEmpty
-                    ? scheme.error
-                    : ink,
-                decoration: current ? TextDecoration.underline : null,
-                decorationColor: scheme.onSurface,
-                fontStyle: ahead ? FontStyle.italic : null,
+              child: Text(
+                title,
+                maxLines: 1,
+                style: base.copyWith(
+                  color: draft && widget.state.draft.diagnostics.isNotEmpty
+                      ? scheme.error
+                      : ink,
+                  decoration: current ? TextDecoration.underline : null,
+                  decorationColor: scheme.onSurface,
+                  fontStyle: ahead ? FontStyle.italic : null,
+                ),
               ),
             ),
           ),

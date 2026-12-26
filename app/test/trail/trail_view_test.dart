@@ -1,4 +1,7 @@
+import 'dart:ui' show PointerDeviceKind, Tristate;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
@@ -52,6 +55,227 @@ Future<void> _key(WidgetTester tester, LogicalKeyboardKey key) async {
 }
 
 void main() {
+  for (final commitReturn in [true, false]) {
+    testWidgets(
+      commitReturn
+          ? 'a pending trail tap cannot steal focus after Return here'
+          : 'a pending trail tap cannot steal focus from the editor',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final session = (await tester.runAsync(_open))!;
+        addTearDown(() => tester.runAsync(session.close));
+        await tester.runAsync(
+          () => session.dispatch(EditSource(heightModel(12))),
+        );
+        final editorFocus = FocusNode();
+        addTearDown(editorFocus.dispose);
+        final actions = <WorkbenchAction>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  TextField(focusNode: editorFocus),
+                  Expanded(
+                    child: StreamBuilder(
+                      stream: session.changes,
+                      initialData: session.state,
+                      builder: (context, snapshot) => TrailView(
+                        state: snapshot.data!,
+                        onAction: actions.add,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        final earlier = find.bySemanticsLabel(
+          'Step 1, Start: Opened study, earlier step',
+        );
+        final earlierCenter = tester.getCenter(earlier);
+        await mouse.addPointer(location: earlierCenter);
+        await tester.pump();
+        await mouse.down(earlierCenter);
+        await mouse.up();
+        await tester.pump();
+        if (commitReturn) {
+          final returnButton = tester.getSemantics(
+            find.bySemanticsLabel('Return here ⏎'),
+          );
+          returnButton.owner!.performAction(
+            returnButton.id,
+            SemanticsAction.tap,
+          );
+          await tester.pump();
+          expect(actions.single, isA<ReturnToTrail>());
+        } else {
+          expect(actions, isEmpty);
+        }
+        editorFocus.requestFocus();
+        await tester.pump();
+        expect(editorFocus.hasFocus, isTrue);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(editorFocus.hasFocus, isTrue);
+        await tester.tapAt(earlierCenter, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(editorFocus.hasFocus, isFalse);
+        await mouse.removePointer();
+        await tester.pumpWidget(const SizedBox.shrink());
+        semantics.dispose();
+      },
+    );
+  }
+
+  testWidgets('trail pointer taps still preview and double-tap returns', (
+    tester,
+  ) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    final actions = <WorkbenchAction>[];
+    await tester.pumpWidget(_Host(session, actions));
+    await tester.pump();
+    final earlier = find.bySemanticsLabel(
+      'Step 1, Start: Opened study, earlier step',
+    );
+    final point = tester.getCenter(earlier);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: point);
+    await tester.pump();
+    await mouse.down(point);
+    await mouse.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    await mouse.moveTo(const Offset(10, 10));
+    await tester.pump();
+    expect(find.textContaining('Return here:'), findsOneWidget);
+    expect(actions, isEmpty);
+
+    await mouse.moveTo(point);
+    await tester.tapAt(point, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(point, kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(actions.single, isA<ReturnToTrail>());
+    expect((actions.single as ReturnToTrail).node, '1');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(actions, hasLength(1));
+    await mouse.removePointer();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('touch taps preview and double-tap returns', (tester) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    final actions = <WorkbenchAction>[];
+    await tester.pumpWidget(_Host(session, actions));
+    await tester.pump();
+    final point = tester.getCenter(
+      find.bySemanticsLabel('Step 1, Start: Opened study, earlier step'),
+    );
+    await tester.tapAt(point);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('Return here:'), findsOneWidget);
+    expect(actions, isEmpty);
+    await tester.tapAt(point);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(point);
+    await tester.pump();
+    expect((actions.single as ReturnToTrail).node, '1');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(actions, hasLength(1));
+  });
+
+  testWidgets('a newer trail tap supersedes an older pending tap', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(14))));
+    await tester.pumpWidget(_Host(session, []));
+    await tester.pump();
+    await _key(tester, LogicalKeyboardKey.tab);
+    final first = find.bySemanticsLabel(
+      'Step 1, Start: Opened study, earlier step',
+    );
+    final second = find.bySemanticsLabel(
+      'Step 2, Model edit: Edited source, earlier step',
+    );
+    await tester.tap(first);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(second);
+    await tester.pump(const Duration(milliseconds: 210));
+    expect(
+      tester.getSemantics(first).flagsCollection.isFocused,
+      isNot(Tristate.isTrue),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      tester.getSemantics(second).flagsCollection.isFocused,
+      Tristate.isTrue,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    semantics.dispose();
+  });
+
+  testWidgets('keyboard navigation supersedes a pending trail tap', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(14))));
+    await tester.pumpWidget(_Host(session, []));
+    await tester.pump();
+    await _key(tester, LogicalKeyboardKey.tab);
+    final first = find.bySemanticsLabel(
+      'Step 1, Start: Opened study, earlier step',
+    );
+    final second = find.bySemanticsLabel(
+      'Step 2, Model edit: Edited source, earlier step',
+    );
+    await tester.tap(first);
+    await _key(tester, LogicalKeyboardKey.arrowLeft);
+    expect(
+      tester.getSemantics(second).flagsCollection.isFocused,
+      Tristate.isTrue,
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      tester.getSemantics(second).flagsCollection.isFocused,
+      Tristate.isTrue,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    semantics.dispose();
+  });
+
+  testWidgets('trail semantic activation still returns to the step', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    final actions = <WorkbenchAction>[];
+    await tester.pumpWidget(_Host(session, actions));
+    await tester.pump();
+    final step = tester.getSemantics(
+      find.bySemanticsLabel('Step 1, Start: Opened study, earlier step'),
+    );
+    step.owner!.performAction(step.id, SemanticsAction.tap);
+    await tester.pump();
+    expect((actions.single as ReturnToTrail).node, '1');
+    await tester.pumpWidget(const SizedBox.shrink());
+    semantics.dispose();
+  });
+
   testWidgets('keyboard journey: preview, return, branch, switch branch', (
     tester,
   ) async {

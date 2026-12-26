@@ -8,6 +8,40 @@ import 'source_semantics.dart';
 /// A diagnostic placed on the current text: its exact range, when it has one.
 typedef PlacedDiagnostic = ({StudyDiagnostic diagnostic, int start, int end});
 
+typedef SemanticColors = ({
+  Color ink,
+  Color name,
+  Color key,
+  Color number,
+  Color punct,
+  Color lit,
+});
+
+/// Existing notation roles for meanings supplied by the core.
+TextStyle? semanticStyle(
+  SemanticSpan span,
+  SemanticColors colors, {
+  String? text,
+}) => switch (span.kind) {
+  'stream' when span.modifiers.contains('declaration') => TextStyle(
+    color: colors.name,
+    fontVariations: EditorTheme.heavy,
+  ),
+  'anchor' => TextStyle(color: colors.name),
+  'valueInput' || 'blockKey' => TextStyle(color: colors.key),
+  'freeName' || 'builtin' => TextStyle(color: colors.ink),
+  'native' => TextStyle(color: colors.name),
+  'stream' => TextStyle(color: colors.name),
+  'number' => TextStyle(color: colors.number),
+  'operator' when text == middleDot => TextStyle(
+    color: colors.ink,
+    fontVariations: EditorTheme.heavy,
+  ),
+  'operator' => TextStyle(color: colors.punct),
+  'keyword' || 'undefined' => TextStyle(color: colors.lit),
+  _ => null,
+};
+
 /// Holds the exact source and paints it. Painting never changes the text:
 /// every run is a slice of [text], so offsets, selection and the clipboard
 /// see exactly what the user wrote.
@@ -166,14 +200,15 @@ class SourceController extends TextEditingController {
   TextStyle _tokenStyle(String source, IsnToken? t, SemanticSpan? s) {
     final th = _theme;
     if (s != null) {
-      return switch (s.role) {
-        NameRole.definition => TextStyle(
-          color: th.name,
-          fontVariations: EditorTheme.heavy,
-        ),
-        NameRole.parameter => TextStyle(color: s.anchor ? th.name : th.key),
-        _ => TextStyle(color: th.ink),
-      };
+      final resolved = semanticStyle(s, (
+        ink: th.ink,
+        name: th.name,
+        key: th.key,
+        number: th.number,
+        punct: th.punct,
+        lit: th.lit,
+      ), text: source.substring(s.start, s.end));
+      if (resolved != null) return resolved;
     }
     if (t == null) return const TextStyle();
     return switch (t.kind) {

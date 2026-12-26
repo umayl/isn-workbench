@@ -575,6 +575,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     palette: _palette,
     focusNode: focusNode ?? _editor,
     typographyScale: typographyScale,
+    module: widget.module,
     onEdit: (source) => unawaited(_send(EditSource(source))),
     onUndo: () => _command(_StudyCommand.undo),
   );

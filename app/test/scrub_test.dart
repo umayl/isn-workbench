@@ -30,12 +30,16 @@ String _nativeModule() {
   return path;
 }
 
-Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
+Future<void> _pumpUntil(
+  WidgetTester tester,
+  bool Function() ready, {
+  Duration tick = Duration.zero,
+}) async {
   await tester.runAsync(() async {
     final deadline = DateTime.now().add(const Duration(seconds: 30));
     while (!ready() && DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      await tester.pump();
+      await tester.pump(tick);
     }
   });
   expect(
@@ -54,6 +58,63 @@ Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
 }
 
 void main() {
+  testWidgets('source pane paints core semantics for the current draft', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(
+      () => tester.pumpWidget(
+        WorkbenchApp(
+          module: _nativeModule(),
+          trail: PersistentTrailStore(MemoryTrailStorage()),
+        ),
+      ),
+    );
+    await _pumpUntil(tester, () => find.byType(Slider).evaluate().isNotEmpty);
+    final fieldFinder = find.byType(TextField).first;
+    final field = tester.widget<TextField>(fieldFinder);
+    final controller = field.controller!;
+    bool declarationPainted(String name) {
+      final span = controller.buildTextSpan(
+        context: tester.element(fieldFinder),
+        style: field.style,
+        withComposing: false,
+      );
+      return span.children!.any(
+        (child) =>
+            child is TextSpan &&
+            child.toPlainText() == name &&
+            child.style?.fontVariations?.any(
+                  (variation) =>
+                      variation.axis == 'wght' && variation.value == 700,
+                ) ==
+                true,
+      );
+    }
+
+    await _pumpUntil(
+      tester,
+      () => declarationPainted('height'),
+      tick: const Duration(milliseconds: 20),
+    );
+    final changed = controller.text.replaceFirst('height', 'altitude');
+    await tester.enterText(fieldFinder, changed);
+    expect(controller.text, changed);
+    expect(declarationPainted('altitude'), isFalse);
+    await tester.pump(const Duration(milliseconds: 121));
+    await _pumpUntil(
+      tester,
+      () => declarationPainted('altitude'),
+      tick: const Duration(milliseconds: 20),
+    );
+    expect(controller.text, changed);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 300));
+  });
+
   testWidgets('Settings shortcuts work before and after focusing source', (
     tester,
   ) async {

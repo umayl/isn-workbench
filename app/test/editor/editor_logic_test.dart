@@ -7,7 +7,6 @@ import 'package:isn_workbench/editor/isn_lexer.dart';
 import 'package:isn_workbench/editor/notation_style.dart';
 import 'package:isn_workbench/editor/program_export.dart';
 import 'package:isn_workbench/editor/quick_fixes.dart';
-import 'package:isn_workbench/editor/source_semantics.dart';
 
 StudyDiagnostic _diagnostic(String code) => (
   fixes: const <DiagnosticFix>[],
@@ -228,9 +227,10 @@ void main() {
         ['Write a·b'],
       );
       expect(
-        diagnosticFixes(source, _diagnostic('juxtaposition'), (3, 6), inDraft)
-            .single
-            .replacement,
+        diagnosticFixes(source, _diagnostic('juxtaposition'), (
+          3,
+          6,
+        ), inDraft).single.replacement,
         'a·b',
       );
       final hint = (
@@ -246,53 +246,6 @@ void main() {
     test('nothing without a usable range or a known code', () {
       expect(quickFixes('y: 1', _diagnostic('juxtaposition'), (3, 3)), isEmpty);
       expect(quickFixes('y: 1', _diagnostic('syntax'), (0, 1)), isEmpty);
-    });
-  });
-
-  group('semantics', () {
-    test('byte offsets become UTF-16 offsets', () {
-      final offsets = Utf16Offsets('ₜ⇒x😀y');
-      expect(offsets.fromByte(0), 0);
-      expect(offsets.fromByte(3), 1);
-      expect(offsets.fromByte(6), 2);
-      expect(offsets.fromByte(7), 3);
-      expect(offsets.fromByte(11), 5);
-      expect(offsets.fromByte(1), isNull);
-    });
-
-    test('the outline marks definitions, inputs and their uses', () {
-      const source = 'f(a, @b) {\n\t[⇒] : a·b,\n}';
-      Map<String, Object> span(int start, int end) => {
-        'in': 'source',
-        'start': start,
-        'end': end,
-      };
-      // `⇒` is three bytes in UTF-8 and `·` two.
-      final bytes = source.length + 3;
-      final spans = outlineSpans(source, {
-        'streams': [
-          {
-            'name_span': span(0, 1),
-            'span': span(0, bytes),
-            'params': [
-              {'name': 'a', 'anchor': false, 'span': span(2, 3)},
-              {'name': 'b', 'anchor': true, 'span': span(6, 7)},
-            ],
-          },
-        ],
-      });
-      final roles = {
-        for (final s in spans)
-          '${source.substring(s.start, s.end)}@${s.start}': (s.role, s.anchor),
-      };
-      expect(roles['f@0'], (NameRole.definition, false));
-      expect(roles['a@2'], (NameRole.parameter, false));
-      expect(roles['b@6'], (NameRole.parameter, true));
-      expect(roles['a@${source.indexOf('a·')}'], (NameRole.parameter, false));
-      expect(roles['b@${source.indexOf('·b') + 1}'], (
-        NameRole.parameter,
-        true,
-      ));
     });
   });
 }

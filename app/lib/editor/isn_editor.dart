@@ -189,6 +189,10 @@ class IsnEditorState extends State<IsnEditor> {
     super.didUpdateWidget(oldWidget);
     _controller.theme = widget.theme;
     if (oldWidget.draft != widget.draft) _syncDraft();
+    if (oldWidget.semantics != widget.semantics) {
+      _controller.semantics = null;
+      _scheduleSemantics();
+    }
     _placeDiagnostics();
     _placeHighlights();
   }
@@ -322,15 +326,26 @@ class IsnEditorState extends State<IsnEditor> {
   }
 
   void _scheduleSemantics() {
-    final semantics = widget.semantics;
-    if (semantics == null) return;
     _semanticsTimer?.cancel();
     final ticket = ++_semanticsTicket;
+    final semantics = widget.semantics;
+    if (semantics == null) return;
     _semanticsTimer = Timer(widget.semanticsPause, () async {
       final source = _controller.text;
-      final result = await semantics.resolve(source);
-      if (!mounted || ticket != _semanticsTicket || result == null) return;
-      if (result.source == _controller.text) _controller.semantics = result;
+      try {
+        final result = await semantics.resolve(source);
+        if (!mounted || ticket != _semanticsTicket || result == null) return;
+        if (result.source == _controller.text) _controller.semantics = result;
+      } catch (error, stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stack,
+            library: 'ISN editor',
+            context: ErrorDescription('while resolving semantic tokens'),
+          ),
+        );
+      }
     });
   }
 

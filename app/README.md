@@ -16,6 +16,15 @@ when the operating system requests reduced motion.
 The coordinate follows the current reading; its size can be changed in
 Settings.
 
+The source pane requests `semantic_tokens` from the pinned core on its own
+request line and applies them only to the matching draft. The standalone
+notation editor accepts the same `CoreTokenSemantics` adapter and retains
+lexical styling for uncovered text; the source pane leaves uncovered text in
+its base notation style. Resolved streams use the existing name role whether
+called or referenced. Dropped requests are ignored; transport
+and response failures are reported through Flutter's error reporting. Token
+modifiers are retained, but do not introduce new visual treatments.
+
 With the canvas focused, use Space to play or pause, and `+`/`−` to zoom.
 Playback waits for each reading; with reduced motion, **Step coordinate**
 moves by 0.01 second instead. Right-click, long-press, or use the labelled

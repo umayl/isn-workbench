@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,6 +9,7 @@ import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/editor/editor_theme.dart';
 import 'package:isn_workbench/editor/isn_editor.dart';
 import 'package:isn_workbench/editor/source_controller.dart';
+import 'package:isn_workbench/editor/source_semantics.dart';
 
 final _theme = EditorTheme.fromTokens(
   jsonDecode(File('assets/theme/b-dark.json').readAsStringSync())
@@ -111,7 +113,93 @@ Future<void> _key(
   await tester.pump();
 }
 
+final class _PendingSemantics implements SourceSemantics {
+  final sources = <String>[];
+  final pending = <Completer<SourceSemanticsResult?>>[];
+
+  @override
+  Future<SourceSemanticsResult?> resolve(String source) {
+    sources.add(source);
+    final completer = Completer<SourceSemanticsResult?>();
+    pending.add(completer);
+    return completer.future;
+  }
+
+  void complete(int index, String source) => pending[index].complete((
+    source: source,
+    spans: [(start: 0, end: 1, kind: 'anchor', modifiers: <String>[])],
+  ));
+}
+
+final class _FailingSemantics implements SourceSemantics {
+  @override
+  Future<SourceSemanticsResult?> resolve(String source) =>
+      Future.error(StateError('core unavailable'));
+}
+
 void main() {
+  testWidgets('semantic failures reach Flutter error reporting', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: IsnEditor(
+          draft: _draft('x'),
+          displayed: _revision(1, 'x'),
+          theme: _theme,
+          semantics: _FailingSemantics(),
+          semanticsPause: Duration.zero,
+          onAction: (_) {},
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(tester.takeException(), isA<StateError>());
+  });
+
+  testWidgets('semantic results follow the latest source and provider', (
+    tester,
+  ) async {
+    final provider = _PendingSemantics();
+    final selected = ValueNotifier<SourceSemantics?>(provider);
+    addTearDown(selected.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ValueListenableBuilder<SourceSemantics?>(
+            valueListenable: selected,
+            builder: (context, semantics, _) => IsnEditor(
+              draft: _draft('x'),
+              displayed: _revision(1, 'x'),
+              theme: _theme,
+              semantics: semantics,
+              semanticsPause: Duration.zero,
+              onAction: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(provider.sources, ['x']);
+    await tester.enterText(find.byType(EditableText), 'y');
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(provider.sources, ['x', 'y']);
+    provider.complete(0, 'x');
+    await tester.pump();
+    TextSpan painted() => _field(tester).controller.buildTextSpan(
+      context: tester.element(find.byType(IsnEditor)),
+      withComposing: false,
+    );
+    expect((painted().children!.first as TextSpan).style!.color, _theme.ink);
+    provider.complete(1, 'y');
+    await tester.pump();
+    expect((painted().children!.first as TextSpan).style!.color, _theme.name);
+    selected.value = null;
+    await tester.pump();
+    expect((painted().children!.first as TextSpan).style!.color, _theme.ink);
+  });
+
   testWidgets('shows the source verbatim, tabs and CRLF included', (
     tester,
   ) async {
@@ -369,6 +457,7 @@ void main() {
           child.style?.decorationStyle == TextDecorationStyle.wavy) {
         underlined.add(child.text!);
       }
+
       return true;
     });
     expect(underlined.join(), 'a b');

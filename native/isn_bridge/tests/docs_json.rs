@@ -39,6 +39,39 @@ fn json_fences(text: &str) -> Vec<(usize, String)> {
     fences
 }
 
+fn direct_isn_manifest(meta: &Value) -> &str {
+    let root = meta["resolve"]["root"].as_str().expect("metadata root");
+    let node = meta["resolve"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["id"] == root)
+        .expect("bridge in the resolved dependency graph");
+    let dependency = node["deps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|dep| {
+            dep["name"] == "isn"
+                && dep["dep_kinds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|kind| kind["kind"].is_null())
+        })
+        .expect("direct isn dependency")["pkg"]
+        .as_str()
+        .unwrap();
+    meta["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|package| package["id"] == dependency)
+        .expect("direct isn package")["manifest_path"]
+        .as_str()
+        .unwrap()
+}
+
 /// docs/json.md of the `isn` this crate is built against, found through `cargo metadata`.
 fn dependency_docs() -> Vec<u8> {
     let out = Command::new(env!("CARGO"))
@@ -58,14 +91,29 @@ fn dependency_docs() -> Vec<u8> {
         String::from_utf8_lossy(&out.stderr)
     );
     let meta: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let isn = meta["packages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == "isn")
-        .expect("isn in the metadata");
-    let manifest = PathBuf::from(isn["manifest_path"].as_str().unwrap());
+    let manifest = PathBuf::from(direct_isn_manifest(&meta));
     std::fs::read(manifest.parent().unwrap().join("docs/json.md")).unwrap()
+}
+
+#[test]
+fn dependency_docs_selects_the_bridge_isn_not_a_transitive_copy() {
+    let metadata = serde_json::json!({
+        "resolve": {
+            "root": "bridge",
+            "nodes": [{
+                "id": "bridge",
+                "deps": [
+                    {"name": "isn", "pkg": "direct", "dep_kinds": [{"kind": null}]},
+                    {"name": "visn", "pkg": "visn", "dep_kinds": [{"kind": null}]}
+                ]
+            }]
+        },
+        "packages": [
+            {"id": "transitive", "name": "isn", "manifest_path": "wrong/Cargo.toml"},
+            {"id": "direct", "name": "isn", "manifest_path": "right/Cargo.toml"}
+        ]
+    });
+    assert_eq!(direct_isn_manifest(&metadata), "right/Cargo.toml");
 }
 
 #[test]

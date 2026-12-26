@@ -179,7 +179,8 @@ class _SettingsPanelState extends State<SettingsPanel> {
         children: [
           Hoverable(
             onTap: () => setState(() => _open = !_open),
-            semanticLabel: '${widget.title}, ${_open ? 'expanded' : 'collapsed'}',
+            semanticLabel:
+                '${widget.title}, ${_open ? 'expanded' : 'collapsed'}',
             padding: const EdgeInsets.fromLTRB(8, 7, 10, 7),
             child: Row(
               children: [
@@ -194,10 +195,11 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   ),
                 ),
                 const SizedBox(width: 4),
-                Text(
-                  widget.title,
-                  style: labelStyle(context).copyWith(
-                    fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Text(
+                    widget.title,
+                    style: labelStyle(context)
+                        .copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
                 if (widget.subtitle case final subtitle?) ...[
@@ -828,7 +830,8 @@ class SettingsButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wb = context.wb;
-    final underline = PreferencesScope.of(context).value(Settings.underlineActions);
+    final underline = PreferencesScope.of(context)
+        .value(Settings.underlineActions);
     final colour = onPressed == null ? wb.chromeDescription : wb.chromeText;
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: context.minTarget * 0.85),
@@ -850,14 +853,16 @@ class SettingsButton extends StatelessWidget {
                 Icon(icon, size: 15, color: colour),
                 const SizedBox(width: 6),
               ],
-              Text(
-                label,
-                style: TextStyle(
-                  color: colour,
-                  fontSize: 13,
-                  fontWeight: emphasis ? FontWeight.w600 : FontWeight.w400,
-                  decoration: underline ? TextDecoration.underline : null,
-                  decorationColor: colour,
+              Flexible(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: colour,
+                    fontSize: 13,
+                    fontWeight: emphasis ? FontWeight.w600 : FontWeight.w400,
+                    decoration: underline ? TextDecoration.underline : null,
+                    decorationColor: colour,
+                  ),
                 ),
               ),
             ],

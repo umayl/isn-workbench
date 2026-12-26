@@ -288,7 +288,7 @@ class _Keycap extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(label, style: monoStyle(context, size: 12)),
+          Flexible(child: Text(label, style: monoStyle(context, size: 12))),
           if (onClaim != null)
             IconButton(
               tooltip: 'Use $label only here',

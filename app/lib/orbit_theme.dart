@@ -27,6 +27,7 @@ final class OrbitTheme {
   Color get ink => _color('global.ink.1');
   Color get secondary => _color('global.ink.2');
   Color get issue => _color('global.meaning.error');
+  Color get gap => _color('global.meaning.gap');
   Color get floor => _color('regions.canvas.floor');
   Color get grid => _color('regions.canvas.dot');
   Color get dot => _color('regions.canvas.ball');
@@ -36,6 +37,7 @@ final class OrbitTheme {
   double get notationSize => document.number('regions.notation.size');
   double get notationHeight => document.number('regions.notation.lineHeight');
   String get displayFont => document.font('global.font.display');
+  String get uiFont => document.font('global.font.ui');
   String get notationFont => document.font('global.font.notation');
 
   ThemeData get material {

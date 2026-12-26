@@ -3,6 +3,8 @@
 /// persists at once; nothing waits for an OK button.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -29,7 +31,10 @@ Future<void> showSettingsWindow(
     child: PreferencesThemeHost(
       child: Builder(
         builder: (context) => Dialog(
-          insetPadding: const EdgeInsets.all(32),
+          insetPadding: EdgeInsets.symmetric(
+            horizontal: MediaQuery.sizeOf(context).width < 700 ? 12 : 32,
+            vertical: 32,
+          ),
           backgroundColor: context.wb.chromeSurface,
           shape: RoundedRectangleBorder(
             side: BorderSide(color: context.wb.chromeEdge),
@@ -118,47 +123,68 @@ class _SettingsWindowState extends State<SettingsWindow> {
         autofocus: true,
         child: ColoredBox(
           color: context.wb.chromeSurface,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: 230,
-                child: _Sidebar(
-                  query: _query,
-                  searchFocus: _searchFocus,
-                  selected: _q.isEmpty ? _section : null,
-                  counts: _q.isEmpty ? null : counts,
-                  onSelect: _open,
-                ),
-              ),
-              Container(width: context.wb.hairline, color: context.wb.chromeEdge),
-              Expanded(
-                child: _q.isEmpty
-                    ? _SectionPage(
-                        key: ValueKey(_section),
-                        section: _section,
-                        scroll: _scroll,
-                        extra: switch (_section) {
-                          SettingsSection.theme => themePanels,
-                          SettingsSection.type => typePanels,
-                          SettingsSection.motion => motionPanels,
-                          SettingsSection.keyboard => keyboardPanels,
-                          SettingsSection.system => systemPanels,
-                          _ => null,
-                        },
-                        messages: _messages,
-                        onClose: widget.onClose,
-                      )
-                    : _Results(
-                        query: _q,
-                        hits: hits,
-                        scroll: _scroll,
-                        messages: _messages,
-                        onOpen: _open,
-                        onClose: widget.onClose,
-                      ),
-              ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final sidebar = _Sidebar(
+                compact: constraints.maxWidth < 700,
+                query: _query,
+                searchFocus: _searchFocus,
+                selected: _q.isEmpty ? _section : null,
+                counts: _q.isEmpty ? null : counts,
+                onSelect: _open,
+              );
+              final page = _q.isEmpty
+                  ? _SectionPage(
+                      key: ValueKey(_section),
+                      section: _section,
+                      scroll: _scroll,
+                      extra: switch (_section) {
+                        SettingsSection.theme => themePanels,
+                        SettingsSection.type => typePanels,
+                        SettingsSection.motion => motionPanels,
+                        SettingsSection.keyboard => keyboardPanels,
+                        SettingsSection.system => systemPanels,
+                        _ => null,
+                      },
+                      messages: _messages,
+                      onClose: widget.onClose,
+                    )
+                  : _Results(
+                      query: _q,
+                      hits: hits,
+                      scroll: _scroll,
+                      messages: _messages,
+                      onOpen: _open,
+                      onClose: widget.onClose,
+                    );
+              if (constraints.maxWidth < 700) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      height: math.min(200, constraints.maxHeight * 0.3),
+                      child: sidebar,
+                    ),
+                    Container(
+                      height: context.wb.hairline,
+                      color: context.wb.chromeEdge,
+                    ),
+                    Expanded(child: page),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(width: 230, child: sidebar),
+                  Container(
+                    width: context.wb.hairline,
+                    color: context.wb.chromeEdge,
+                  ),
+                  Expanded(child: page),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -168,6 +194,7 @@ class _SettingsWindowState extends State<SettingsWindow> {
 
 class _Sidebar extends StatelessWidget {
   const _Sidebar({
+    required this.compact,
     required this.query,
     required this.searchFocus,
     required this.selected,
@@ -175,6 +202,7 @@ class _Sidebar extends StatelessWidget {
     required this.onSelect,
   });
 
+  final bool compact;
   final TextEditingController query;
   final FocusNode searchFocus;
   final SettingsSection? selected;
@@ -188,47 +216,47 @@ class _Sidebar extends StatelessWidget {
     for (final section in SettingsSection.values) {
       (groups[section.group] ??= []).add(section);
     }
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(10, 14, 10, 14),
-      children: [
-        Semantics(
-          textField: true,
-          label: 'Search settings',
-          child: TextField(
-            key: const Key('settings.search'),
-            controller: query,
-            focusNode: searchFocus,
-            style: labelStyle(context),
-            cursorColor: wb.chromeText,
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Search',
-              hintStyle: descriptionStyle(context),
-              prefixIcon: Icon(Icons.search, size: 16, color: wb.chromeLabel),
-              prefixIconConstraints: const BoxConstraints(minWidth: 30),
-              filled: true,
-              fillColor: wb.control,
-              contentPadding: const EdgeInsets.symmetric(vertical: 8),
-              enabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: wb.controlEdge, width: wb.hairline),
-                borderRadius: BorderRadius.circular(wb.radius),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: wb.focus),
-                borderRadius: BorderRadius.circular(wb.radius),
-              ),
-            ),
+    final search = Semantics(
+      textField: true,
+      label: 'Search settings',
+      child: TextField(
+        key: const Key('settings.search'),
+        controller: query,
+        focusNode: searchFocus,
+        style: labelStyle(context),
+        cursorColor: wb.chromeText,
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: 'Search',
+          hintStyle: descriptionStyle(context),
+          prefixIcon: Icon(Icons.search, size: 16, color: wb.chromeLabel),
+          prefixIconConstraints: const BoxConstraints(minWidth: 30),
+          filled: true,
+          fillColor: wb.control,
+          contentPadding: const EdgeInsets.symmetric(vertical: 8),
+          enabledBorder: OutlineInputBorder(
+            borderSide: BorderSide(color: wb.controlEdge, width: wb.hairline),
+            borderRadius: BorderRadius.circular(wb.radius),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderSide: BorderSide(color: wb.focus),
+            borderRadius: BorderRadius.circular(wb.radius),
           ),
         ),
+      ),
+    );
+    final list = ListView(
+      key: const Key('settings.navigation'),
+      padding: EdgeInsets.fromLTRB(10, compact ? 0 : 14, 10, 14),
+      children: [
+        if (!compact) search,
         for (final MapEntry(key: group, value: sections) in groups.entries) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 16, 8, 4),
             child: Text(
               group.toUpperCase(),
-              style: descriptionStyle(context).copyWith(
-                fontSize: 10.5,
-                letterSpacing: 0.8,
-              ),
+              style: descriptionStyle(context)
+                  .copyWith(fontSize: 10.5, letterSpacing: 0.8),
             ),
           ),
           for (final section in sections)
@@ -240,6 +268,16 @@ class _Sidebar extends StatelessWidget {
               onTap: () => onSelect(section),
             ),
         ],
+      ],
+    );
+    if (!compact) return list;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 14, 10, 0),
+          child: search,
+        ),
+        Expanded(child: list),
       ],
     );
   }
@@ -389,6 +427,7 @@ class _SectionPage extends StatelessWidget {
         ),
         Expanded(
           child: ListView(
+            key: const Key('settings.content'),
             controller: scroll,
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
             children: [
@@ -491,6 +530,7 @@ class _Results extends StatelessWidget {
             liveRegion: true,
             label: '${hits.length} results',
             child: ListView(
+              key: const Key('settings.content'),
               controller: scroll,
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
               children: [

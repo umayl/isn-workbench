@@ -1,0 +1,252 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:isn_workbench/canvas/orbit_instrument.dart';
+import 'package:isn_workbench/canvas/scope_arc.dart';
+import 'package:isn_workbench/contracts/workbench.dart';
+import 'package:isn_workbench/orbit_theme.dart';
+import 'package:isn_workbench/shell/tool_ports.dart';
+
+import 'study/support.dart';
+
+const source = '''// π is before the source range
+signal() { [0ₜ ⇒ 3ₜ] : 7/2, }
+mask() {
+  [0ₜ ⇒ 1ₜ] : signal(t),
+  [2ₜ ⇒ 3ₜ] : signal(t),
+}
+''';
+
+const view = (
+  id: 'test',
+  label: 'View: test',
+  source: '''
+floor() { [⇒] : { mark: dot, x: t, y: 0 }, }
+plot() { [⇒] : { mark: dot, x: t, y: signal(t) }, }
+guide() { [⇒] : { mark: dot, x: t, y: -1 }, }
+''',
+  query: 'plot',
+  origin: null,
+  spread: null,
+  acceptedBindings: null,
+);
+
+const model = (
+  study: 'test',
+  id: 1,
+  source: source,
+  inputs: <String, String>{},
+  imports: <ImportArtifact>[],
+);
+
+AxisCoordinate at(String value) =>
+    (key: value, display: value, number: double.parse(value));
+
+void main() {
+  test('scope endpoints do not guess symbolic or malformed expressions', () {
+    final bounded = literalScopeBounds('[1/2ₜ ⇒ 3ₜ]')!;
+    expect((bounded.start, bounded.end, bounded.point), (0.5, 3.0, false));
+    final open = literalScopeBounds('[2ₜ ⇒]')!;
+    expect((open.start, open.end), (2.0, null));
+    final point = literalScopeBounds('[3ₜ]')!;
+    expect((point.start, point.end, point.point), (3.0, 3.0, true));
+    expect(literalScopeBounds('[xₜ ⇒ 3ₜ]'), isNull);
+    expect(literalScopeBounds('[1/0ₜ ⇒ 3ₜ]'), isNull);
+    expect(literalScopeBounds('[3ₜ ⇒ 1ₜ]'), isNull);
+  });
+
+  test(
+    'real readings and guide gaps retain their own source and coordinates',
+    () async {
+      final engine = await ShellBridgeEngine.open(
+        nativeBridge(),
+        readingQuery: 'signal',
+        alsoRead: ['mask'],
+      );
+      addTearDown(engine.close);
+      final context = (model: model, view: view, coordinate: at('1.5'));
+      final frame = await engine.read((ticket: 1, context: context));
+      final reading = frame.readings['signal']!;
+      expect(reading.key, '7/2');
+      expect(
+        model.source.substring(reading.from!.start, reading.from!.end),
+        '[0ₜ ⇒ 3ₜ] : 7/2',
+      );
+      expect(frame.readings['mask']!.kind, ReadingKind.gap);
+      final trace = await engine.trace(
+        context,
+        ['floor', 'plot', 'guide'],
+        [at('0.5'), at('1.5'), at('2.5')],
+        guideReading: 'mask',
+        scopeReading: 'signal',
+      );
+      expect(trace.gaps, {1});
+      expect(trace.paths[2].every((mark) => mark != null), isTrue);
+      expect(trace.scopes, hasLength(1));
+      expect(
+        (
+          trace.scopes.single.line,
+          trace.scopes.single.start,
+          trace.scopes.single.end,
+        ),
+        (2, 0.0, 3.0),
+      );
+      expect(trace.scopes.single.wins, [true, true, true]);
+      final unknown = await engine.trace(
+        context,
+        ['floor', 'plot', 'guide'],
+        [at('1.5')],
+        guideReading: 'not_a_stream',
+        scopeReading: 'signal',
+      );
+      expect(unknown.gaps, isEmpty);
+      expect(unknown.hiddenGuide, {0});
+      expect(unknown.paths[2].single, isNotNull);
+      expect(unknown.scopes.single.wins, [true]);
+    },
+  );
+
+  test(
+    'scope lanes follow changed source and sampled winning entries',
+    () async {
+      const changed = '''signal() {
+  [0ₜ ⇒ 1ₜ] : 1,
+  [1ₜ ⇒ 3ₜ] : 2,
+  [3ₜ] : 3,
+}
+mask() { [⇒] : signal(t), }
+''';
+      const revised = (
+        study: 'test',
+        id: 2,
+        source: changed,
+        inputs: <String, String>{},
+        imports: <ImportArtifact>[],
+      );
+      final engine = await ShellBridgeEngine.open(
+        nativeBridge(),
+        readingQuery: 'signal',
+      );
+      addTearDown(engine.close);
+      final context = (model: revised, view: view, coordinate: at('1.5'));
+      final trace = await engine.trace(
+        context,
+        ['floor', 'plot', 'guide'],
+        [at('0.5'), at('1.5'), at('3')],
+        scopeReading: 'signal',
+      );
+      expect(trace.scopes.map((scope) => scope.line), [2, 3, 4]);
+      expect(trace.scopes.map((scope) => scope.wins), [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+      ]);
+      expect(trace.scopes.last.point, isTrue);
+    },
+  );
+
+  testWidgets('reading detail and guide describe real frame data', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final palette = await OrbitTheme.load(Brightness.dark);
+    final mark = (
+      id: 'plot',
+      kind: MarkKind.dot,
+      drawn: true,
+      positions: <String, double>{'x': 1, 'y': 3.5},
+      size: null,
+      fill: null,
+      text: null,
+      provenance: (
+        mark: null,
+        channels: <String, SourceRange>{},
+        dependencies: null,
+      ),
+    );
+    SceneMark point(double x, double y) => (
+      id: 'point',
+      kind: MarkKind.dot,
+      drawn: true,
+      positions: {'x': x, 'y': y},
+      size: null,
+      fill: null,
+      text: null,
+      provenance: (
+        mark: null,
+        channels: <String, SourceRange>{},
+        dependencies: null,
+      ),
+    );
+    final start = source.indexOf('[0ₜ');
+    final frame = (
+      request: (
+        ticket: 1,
+        context: (model: model, view: view, coordinate: at('1')),
+      ),
+      marks: <SceneMark>[mark],
+      readings: <String, ReadingValue>{
+        'signal': (
+          kind: ReadingKind.value,
+          display: '3.5',
+          exact: true,
+          key: '7/2',
+          from: (document: 'test:1', start: start, end: start + 1),
+        ),
+        'mask': (
+          kind: ReadingKind.gap,
+          display: '',
+          exact: null,
+          key: null,
+          from: null,
+        ),
+      },
+      diagnostics: <StudyDiagnostic>[],
+    );
+    var inspections = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OrbitInstrument(
+            palette: palette,
+            frame: frame,
+            paths: [
+              [point(0, 0), point(2, 0)],
+              [point(0, 3.5), point(2, 3.5)],
+              [point(0, -1), point(2, -1)],
+            ],
+            gaps: const {},
+            traceCoordinates: [at('0'), at('2')],
+            guideReading: 'mask',
+            scopes: const [
+              (
+                stream: 'signal',
+                line: 2,
+                start: 0.0,
+                end: 2.0,
+                startClosed: true,
+                endClosed: true,
+                point: false,
+                wins: [true, true],
+              ),
+            ],
+            staleMarks: const {},
+            onInspect: () => inspections++,
+            onViews: (_, _) {},
+            onPlayback: () {},
+            onScrub: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('= 7/2  ·  exact  ·  from line 2'), findsOneWidget);
+    expect(find.text('mask  no value'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp('supported authored scopes, lines 2')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byType(TextButton));
+    expect(inspections, 1);
+    semantics.dispose();
+    expect(tester.takeException(), isNull);
+  });
+}

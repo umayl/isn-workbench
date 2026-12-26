@@ -245,70 +245,96 @@ class _ThemeOption extends StatelessWidget {
       height: 14,
       decoration: BoxDecoration(
         color: toColor(document.tryColour(path) ?? const Rgba(255, 0, 255)),
-        border: Border.all(color: context.wb.chromeEdge, width: context.wb.hairline),
+        border: Border.all(
+          color: context.wb.chromeEdge,
+          width: context.wb.hairline,
+        ),
       ),
     );
+    final identity = Wrap(
+      spacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          document.name,
+          style: labelStyle(context)
+              .copyWith(fontWeight: selected ? FontWeight.w600 : null),
+        ),
+        SettingBadge(kind),
+        SettingBadge(document.scheme),
+        if (failing > 0)
+          SettingBadge(
+            '$failing below AA',
+            failing: true,
+            tooltip: 'See Contrast for each pair',
+          ),
+      ],
+    );
+    final swatches = [
+      for (final path in [
+        'global.surface.ground',
+        'global.ink.1',
+        'global.meaning.current',
+        'global.meaning.error',
+      ]) ...[swatch(path), const SizedBox(width: 2)],
+      const SizedBox(width: 10),
+    ];
+    final actions = [
+      IconButton(
+        tooltip: 'Duplicate to edit',
+        onPressed: onDuplicate,
+        iconSize: 15,
+        color: context.wb.chromeLabel,
+        icon: const Icon(Icons.copy_outlined),
+      ),
+      IconButton(
+        tooltip: kIsWeb ? 'Copy as JSON' : 'Export…',
+        onPressed: onExport,
+        iconSize: 15,
+        color: context.wb.chromeLabel,
+        icon: const Icon(Icons.ios_share),
+      ),
+      if (onRemove != null)
+        IconButton(
+          tooltip: 'Remove',
+          onPressed: onRemove,
+          iconSize: 15,
+          color: context.wb.chromeLabel,
+          icon: const Icon(Icons.delete_outline),
+        ),
+    ];
     return Hoverable(
       selected: selected,
       onTap: onSelect,
       semanticLabel: '${document.name}, $kind${selected ? ', in use' : ''}',
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      child: Row(
-        children: [
-          for (final path in [
-            'global.surface.ground',
-            'global.ink.1',
-            'global.meaning.current',
-            'global.meaning.error',
-          ]) ...[swatch(path), const SizedBox(width: 2)],
-          const SizedBox(width: 10),
-          Expanded(
-            child: Wrap(
-              spacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 300) {
+            return Column(
               children: [
-                Text(
-                  document.name,
-                  style: labelStyle(context).copyWith(
-                    fontWeight: selected ? FontWeight.w600 : null,
-                  ),
+                Row(
+                  children: [
+                    ...swatches,
+                    Expanded(child: identity),
+                  ],
                 ),
-                SettingBadge(kind),
-                SettingBadge(document.scheme),
-                if (failing > 0)
-                  SettingBadge(
-                    '$failing below AA',
-                    failing: true,
-                    tooltip: 'See Contrast for each pair',
-                  ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: actions,
+                ),
               ],
-            ),
-          ),
-          IconButton(
-            tooltip: 'Duplicate to edit',
-            onPressed: onDuplicate,
-            iconSize: 15,
-            color: context.wb.chromeLabel,
-            icon: const Icon(Icons.copy_outlined),
-          ),
-          IconButton(
-            tooltip: kIsWeb ? 'Copy as JSON' : 'Export…',
-            onPressed: onExport,
-            iconSize: 15,
-            color: context.wb.chromeLabel,
-            icon: const Icon(Icons.ios_share),
-          ),
-          if (onRemove != null)
-            IconButton(
-              tooltip: 'Remove',
-              onPressed: onRemove,
-              iconSize: 15,
-              color: context.wb.chromeLabel,
-              icon: const Icon(Icons.delete_outline),
-            )
-          else
-            const SizedBox(width: 40),
-        ],
+            );
+          }
+          return Row(
+            children: [
+              ...swatches,
+              Expanded(child: identity),
+              ...actions,
+              if (onRemove == null) const SizedBox(width: 40),
+            ],
+          );
+        },
       ),
     );
   }

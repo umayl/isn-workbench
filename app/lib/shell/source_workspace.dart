@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../contracts/workbench.dart';
 import '../editor/notation_text.dart';
 import '../orbit_theme.dart';
+import 'source_gutter.dart';
 
 class SourceWorkspace extends StatefulWidget {
   const SourceWorkspace({
@@ -12,6 +15,7 @@ class SourceWorkspace extends StatefulWidget {
     required this.onEdit,
     required this.onUndo,
     required this.focusNode,
+    this.typographyScale = 1,
   });
 
   final WorkbenchState state;
@@ -19,6 +23,7 @@ class SourceWorkspace extends StatefulWidget {
   final ValueChanged<String> onEdit;
   final VoidCallback onUndo;
   final FocusNode focusNode;
+  final double typographyScale;
 
   @override
   State<SourceWorkspace> createState() => _SourceWorkspaceState();
@@ -29,6 +34,7 @@ class _SourceWorkspaceState extends State<SourceWorkspace> {
     widget.state.draft.source,
   );
   final _scroll = ScrollController();
+  final _textFieldKey = GlobalKey();
 
   @override
   void didUpdateWidget(SourceWorkspace oldWidget) {
@@ -62,96 +68,137 @@ class _SourceWorkspaceState extends State<SourceWorkspace> {
     final errors = draft.diagnostics
         .where((item) => item.severity == DiagnosticSeverity.error)
         .toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
+    final style = TextStyle(
+      color: palette.notation,
+      fontFamily: palette.notationFont,
+      fontSize: palette.notationSize * widget.typographyScale,
+      height: palette.notationHeight,
+    );
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _text,
+      builder: (context, value, child) {
+        final digits = ('\n'.allMatches(value.text).length + 1)
+            .toString()
+            .length;
+        final gutterWidth = math.max(
+          24 * widget.typographyScale,
+          (digits + 1) *
+              8 *
+              widget.typographyScale *
+              MediaQuery.textScalerOf(context).scale(1),
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Row(
+              children: [
+                SizedBox(width: gutterWidth),
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      'ISN source',
+                      style: TextStyle(color: palette.secondary),
+                    ),
+                  ),
+                ),
+                ListenableBuilder(
+                  listenable: widget.focusNode,
+                  builder: (context, child) => widget.focusNode.hasFocus
+                      ? MenuAnchor(
+                          menuChildren: [
+                            MenuItemButton(
+                              onPressed: widget.onUndo,
+                              child: const Text('Undo model edit'),
+                            ),
+                          ],
+                          builder: (context, menu, child) => TextButton(
+                            onPressed: menu.isOpen ? menu.close : menu.open,
+                            child: const Text('Edit ▾'),
+                          ),
+                        )
+                      : const SizedBox(height: 40),
+                ),
+              ],
+            ),
             Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  'ISN source',
-                  style: TextStyle(color: palette.secondary),
-                ),
-              ),
-            ),
-            ListenableBuilder(
-              listenable: widget.focusNode,
-              builder: (context, child) => widget.focusNode.hasFocus
-                  ? MenuAnchor(
-                      menuChildren: [
-                        MenuItemButton(
-                          onPressed: widget.onUndo,
-                          child: const Text('Undo model edit'),
+              child: LayoutBuilder(
+                builder: (context, box) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: gutterWidth,
+                      child: SourceGutter(
+                        controller: _text,
+                        scroll: _scroll,
+                        editorKey: _textFieldKey,
+                        sourceStyle: style,
+                        numberStyle: style.copyWith(
+                          color: palette.secondary.withValues(alpha: 0.55),
+                          fontSize: 11 * widget.typographyScale,
                         ),
-                      ],
-                      builder: (context, menu, child) => TextButton(
-                        onPressed: menu.isOpen ? menu.close : menu.open,
-                        child: const Text('Edit ▾'),
                       ),
-                    )
-                  : const SizedBox(height: 40),
-            ),
-          ],
-        ),
-        Expanded(
-          child: Semantics(
-            container: true,
-            label: 'ISN source editor',
-            child: TextField(
-              controller: _text,
-              focusNode: widget.focusNode,
-              scrollController: _scroll,
-              expands: true,
-              minLines: null,
-              maxLines: null,
-              textAlignVertical: TextAlignVertical.top,
-              keyboardType: TextInputType.multiline,
-              autocorrect: false,
-              enableSuggestions: false,
-              spellCheckConfiguration: const SpellCheckConfiguration.disabled(),
-              smartDashesType: SmartDashesType.disabled,
-              smartQuotesType: SmartQuotesType.disabled,
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(
-                  vertical: 4,
-                  horizontal: 2,
+                    ),
+                    Expanded(
+                      child: Semantics(
+                        container: true,
+                        label: 'ISN source editor',
+                        child: TextField(
+                          key: _textFieldKey,
+                          controller: _text,
+                          focusNode: widget.focusNode,
+                          scrollController: _scroll,
+                          expands: true,
+                          minLines: null,
+                          maxLines: null,
+                          textAlignVertical: TextAlignVertical.top,
+                          keyboardType: TextInputType.multiline,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          spellCheckConfiguration:
+                              const SpellCheckConfiguration.disabled(),
+                          smartDashesType: SmartDashesType.disabled,
+                          smartQuotesType: SmartQuotesType.disabled,
+                          decoration: const InputDecoration(
+                            border: InputBorder.none,
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              vertical: 4,
+                              horizontal: 2,
+                            ),
+                          ),
+                          style: style,
+                          onChanged: widget.onEdit,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              style: TextStyle(
-                color: palette.notation,
-                fontFamily: palette.notationFont,
-                fontSize: palette.notationSize,
-                height: palette.notationHeight,
-              ),
-              onChanged: widget.onEdit,
             ),
-          ),
-        ),
-        if (errors.isNotEmpty)
-          Semantics(
-            liveRegion: true,
-            child: TextButton(
-              onPressed: () {
-                widget.focusNode.requestFocus();
-                if (errors.first.range case final span?) {
-                  _text.selection = TextSelection(
-                    baseOffset: span.start.clamp(0, _text.text.length),
-                    extentOffset: span.end.clamp(0, _text.text.length),
-                  );
-                }
-              },
-              style: TextButton.styleFrom(alignment: Alignment.centerLeft),
-              child: Text(
-                'Showing revision ${widget.state.displayed.model.id} · '
-                'draft has ${errors.length} ${errors.length == 1 ? 'error' : 'errors'}',
+            if (errors.isNotEmpty)
+              Semantics(
+                liveRegion: true,
+                child: TextButton(
+                  onPressed: () {
+                    widget.focusNode.requestFocus();
+                    if (errors.first.range case final span?) {
+                      _text.selection = TextSelection(
+                        baseOffset: span.start.clamp(0, _text.text.length),
+                        extentOffset: span.end.clamp(0, _text.text.length),
+                      );
+                    }
+                  },
+                  style: TextButton.styleFrom(alignment: Alignment.centerLeft),
+                  child: Text(
+                    'Showing revision ${widget.state.displayed.model.id} · '
+                    'draft has ${errors.length} ${errors.length == 1 ? 'error' : 'errors'}',
+                  ),
+                ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }

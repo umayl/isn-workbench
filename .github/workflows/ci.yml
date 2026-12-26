@@ -71,3 +71,89 @@ jobs:
       - run: dart run tool/build_bridge.dart web
       - run: dart test -p chrome
       - run: dart test -p chrome -c dart2wasm
+
+  flutter-app:
+    name: Flutter app and browser behavior
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: umayl/visn
+          path: .ci-visn
+          # Keep in sync with visnRevision in app/lib/views/registry.dart.
+          ref: 859d62ace82bc7aaa50c3986b7b7e3fe7c234ef0
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: rustup default stable
+      - name: Install Flutter
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/flutter.tar.xz" https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.47.8-stable.tar.xz
+          echo "baf7dcc5a3dbba60fe863bf493a6cf203195621f7786eaa5a1bba02cd0d87dd2  $RUNNER_TEMP/flutter.tar.xz" | sha256sum --check
+          tar -xf "$RUNNER_TEMP/flutter.tar.xz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build native bridge
+        working-directory: packages/isn_core
+        run: |
+          dart pub get
+          dart run tool/build_bridge.dart native
+      - name: Analyze and test app
+        working-directory: app
+        env:
+          VISN_CHECKOUT: ${{ github.workspace }}/.ci-visn
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build web bridge
+        working-directory: packages/isn_core
+        run: |
+          rustup target add wasm32-unknown-unknown
+          dart run tool/build_bridge.dart web
+          cp build/isn_bridge.wasm ../../app/web/isn_bridge.wasm
+      - name: Build web app
+        working-directory: app
+        run: flutter build web --no-web-resources-cdn
+      - name: Run browser journeys
+        working-directory: app
+        timeout-minutes: 15
+        env:
+          WORKBENCH_URL: http://127.0.0.1:8483/
+        run: |
+          # Do not mistake an unrelated server or Chrome for our test processes.
+          python3 -c 'import socket; sockets = [socket.socket() for _ in range(2)]; [s.bind(("127.0.0.1", p)) for s, p in zip(sockets, (8483, 9340))]'
+          python3 -m http.server 8483 --bind 127.0.0.1 --directory build/web &
+          server=$!
+          google-chrome --headless=new --no-sandbox --disable-gpu --remote-debugging-port=9340 --user-data-dir="$RUNNER_TEMP/workbench-chrome" about:blank &
+          chrome=$!
+          trap 'kill "$server" "$chrome" 2>/dev/null || true' EXIT
+          check_processes() {
+            if ! kill -0 "$server" 2>/dev/null || ! kill -0 "$chrome" 2>/dev/null; then
+              echo "Workbench server or Chrome exited unexpectedly" >&2
+              exit 1
+            fi
+          }
+          ready=false
+          for attempt in $(seq 1 60); do
+            check_processes
+            if curl -fsS --connect-timeout 1 --max-time 2 http://127.0.0.1:8483/ >/dev/null && curl -fsS --connect-timeout 1 --max-time 2 http://127.0.0.1:9340/json/version >/dev/null; then
+              check_processes
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "Workbench server or Chrome did not become ready" >&2
+            exit 1
+          fi
+          node test/contracts/browser_journey.mjs
+          check_processes
+          node test/contracts/browser_journey.mjs --viewports
+          check_processes
+          node test/contracts/browser_journey.mjs --site
+          check_processes
+          node test/contracts/browser_journey.mjs --settings
+          check_processes

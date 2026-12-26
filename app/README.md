@@ -9,15 +9,18 @@ seconds by dragging or tapping the slider, or tab to it and use:
 
 The workbench defaults to its built-in dark theme. The instrument
 fits the viewport without scrolling the page. On narrow screens the
-notation opens from **Study → ISN source**.
+notation opens from **Falling ball → ISN source** (or the current study name).
+The editor numbers logical source lines; wrapped continuations are unnumbered.
 Only overflowing regions scroll; wheel scrolling has no added animation
 when the operating system requests reduced motion.
+The coordinate follows the current reading; its size can be changed in
+Settings.
 
 With the canvas focused, use Space to play or pause, and `+`/`−` to zoom.
 Playback waits for each reading; with reduced motion, **Step coordinate**
 moves by 0.01 second instead. Right-click, long-press, or use the labelled
-view menu to preview Orbit or Lanes. **Use for this study** commits the
-view without editing the model.
+view menu to preview Orbit or Lanes. Selecting a view, or choosing **Use for
+this study** from a preview, commits it without editing the model.
 
 ## Run in Chrome
 
@@ -75,12 +78,20 @@ violation.
 
 For `flutter test`, first run `dart run tool\build_bridge.dart native` from
 `packages\isn_core`. The scrub test uses the actual native bridge.
+CI builds the bridges and runs app analysis, widget tests, browser journeys,
+viewport checks, and the site handoff on Linux against the pinned revisions;
+this does not test uncommitted ISN changes.
+The view registry has its own VISN revision, separate from the bridge's. Set
+`VISN_CHECKOUT` to a VISN checkout to verify the registry fixtures against that
+revision's Git objects; CI performs this check.
 With a web build served on port 8483 and a test Chrome instance listening
 for debugging on port 9340, run `node test\contracts\browser_journey.mjs`
 to exercise the live editor, Undo, trail return, branching, and view switch.
 Add `--site` to check the pinned site example and both return paths, or
 `--viewports` to check that the scrubber fits without page scrolling at
-four viewport sizes. For a staged build, set `WORKBENCH_URL` to its
+four viewport sizes. Use `--settings` to check the Settings shortcut,
+button and touch controls, including narrow-screen scrolling. For a staged
+build, set `WORKBENCH_URL` to its
 server URL and `WORKBENCH_BUILD` to its output folder.
 
 ## Export built-in tokens for the site

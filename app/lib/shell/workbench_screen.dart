@@ -8,13 +8,19 @@ import '../canvas/falling_ball.dart';
 import '../canvas/orbit_instrument.dart';
 import '../contracts/workbench.dart';
 import '../orbit_theme.dart';
+import '../preferences/preferences_scope.dart';
 import '../preferences/preferences_store.dart';
+import '../preferences/settings_schema.dart';
 import '../preferences/settings/settings_window.dart';
+import '../preferences/workbench_theme.dart';
 import '../region_scroll.dart';
 import '../study/engine.dart';
 import '../trail/trail_graph.dart';
 import '../trail/trail_view.dart';
 import 'site_example.dart';
+import 'coordinate_display.dart';
+import 'dot_field.dart';
+import 'orbit_glyph.dart';
 import 'source_workspace.dart';
 import 'tool_ports.dart';
 import 'workbench_controller.dart';
@@ -55,6 +61,15 @@ enum _StudyCommand { source, views, intake, search, undo, returnToExample }
 class _WorkbenchScreenState extends State<WorkbenchScreen>
     with SingleTickerProviderStateMixin {
   static const _lastStep = 300;
+  static final _traceCoordinates = List<AxisCoordinate>.unmodifiable([
+    for (var step = 0; step <= _lastStep; step += 5) coordinateAt(step),
+  ]);
+  static const InstrumentTrace _emptyTrace = (
+    paths: [],
+    gaps: <int>{},
+    hiddenGuide: <int>{},
+    scopes: [],
+  );
 
   final _slider = FocusNode(debugLabel: 'Scrubber');
   final _editor = FocusNode(debugLabel: 'Source');
@@ -74,7 +89,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   int _announced = 225;
   int _traceTicket = 0;
   (RevisionId, String)? _traceKey;
-  InstrumentTrace _traceResult = (paths: const [], gaps: const {});
+  InstrumentTrace _traceResult = _emptyTrace;
   String? _problem;
   bool _opening = true;
 
@@ -112,6 +127,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       pending = await ShellBridgeEngine.open(
         widget.module,
         readingQuery: site?.readingQuery ?? 'height',
+        alsoRead: site == null ? const ['seen'] : const [],
       );
       if (!mounted) {
         await pending.close();
@@ -181,7 +197,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       final key = (context.model.id, context.view.id);
       if (_traceKey != key) {
         _traceKey = key;
-        _traceResult = (paths: const [], gaps: const {});
+        _traceResult = _emptyTrace;
         unawaited(_trace(context));
       }
     }
@@ -200,28 +216,36 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       'orbit' => [
         'orbit(orbit_floor, orbit_radius)',
         view.query,
-        'orbit(seen, orbit_radius - orbit_lane)',
+        'orbit(orbit_floor, orbit_radius - orbit_lane)',
       ],
-      'lanes' => ['lanes(lanes_floor, 0)', view.query, 'lanes(seen, -2)'],
+      'lanes' => [
+        'lanes(lanes_floor, 0)',
+        view.query,
+        'lanes(lanes_floor, -2)',
+      ],
       _ => <String>[],
     };
     if (!_bounded(context.model.source) || queries.isEmpty) {
       if (mounted) {
-        setState(() => _traceResult = (paths: const [], gaps: const {}));
+        setState(() => _traceResult = _emptyTrace);
       }
       return;
     }
     try {
-      final result = await _engine!.trace(context, queries, [
-        for (var step = 0; step <= _lastStep; step += 5) coordinateAt(step),
-      ]);
+      final result = await _engine!.trace(
+        context,
+        queries,
+        _traceCoordinates,
+        guideReading: 'seen',
+        scopeReading: _siteStudy?.readingQuery ?? 'height',
+      );
       if (mounted && ticket == _traceTicket) {
         setState(() => _traceResult = result);
       }
     } on Object catch (error) {
       if (mounted && ticket == _traceTicket) {
         setState(() {
-          _traceResult = (paths: const [], gaps: const {});
+          _traceResult = _emptyTrace;
           _problem = 'Could not draw the view trace. $error';
         });
       }
@@ -334,87 +358,182 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         const SingleActivator(LogicalKeyboardKey.f6, shift: true): () =>
             _focusNext(reverse: true),
       },
-      child: Scaffold(
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final side =
-                  box.maxWidth >= 980 &&
-                  MediaQuery.textScalerOf(context).scale(15) <= 20;
-              final margin = (box.maxWidth * 0.032).clamp(14.0, 58.0);
-              return Padding(
-                padding: EdgeInsets.fromLTRB(margin, 10, margin, 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _chrome(),
-                    if (_problem case final problem?)
-                      Semantics(
-                        liveRegion: true,
-                        child: TextButton(
-                          onPressed: _controller == null
-                              ? () => unawaited(_open())
-                              : () => setState(() => _problem = null),
-                          child: Text(problem, maxLines: 2),
-                        ),
-                      ),
-                    Expanded(
-                      child: state == null
-                          ? Center(
-                              child: Text(
-                                _opening
-                                    ? 'Opening the study…'
-                                    : 'Study unavailable',
-                              ),
-                            )
-                          : Row(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(flex: 7, child: _instrument(state)),
-                                if (side) ...[
-                                  SizedBox(width: margin),
-                                  Expanded(flex: 3, child: _source(state)),
-                                ],
-                              ],
-                            ),
-                    ),
-                    if (state != null) _trail(state),
-                  ],
+      child: FocusScope(
+        autofocus: true,
+        child: Scaffold(
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: DotField(
+                  color: _palette.grid,
+                  radius: _palette.gridRadius,
                 ),
-              );
-            },
+              ),
+              Positioned.fill(
+                child: SafeArea(
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      final side =
+                          box.maxWidth >= 980 &&
+                          MediaQuery.textScalerOf(context).scale(15) <= 20;
+                      final scale = math
+                          .min(box.maxWidth / 1600, box.maxHeight / 1000)
+                          .clamp(0.65, 1.5);
+                      final margin = (box.maxWidth * 0.036).clamp(14.0, 96.0);
+                      final canvasLeft = side ? 28 * scale : margin;
+                      final contentInset = margin - canvasLeft;
+                      final rightMargin = side
+                          ? (box.maxWidth * 28 / 1600).clamp(14.0, 48.0)
+                          : margin;
+                      final sourceWidth =
+                          box.maxWidth * (1 - 1150 / 1600) -
+                          rightMargin +
+                          24 * scale;
+                      final originalGap = math.max(0.0, margin - 24 * scale);
+                      final canvasRightInset = side
+                          ? math.min(24 * scale, originalGap)
+                          : 0.0;
+                      final sourceGap = originalGap - canvasRightInset;
+                      final instrumentWidth =
+                          box.maxWidth -
+                          canvasLeft -
+                          sourceGap -
+                          rightMargin -
+                          sourceWidth;
+                      return Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          canvasLeft,
+                          side ? 20 * scale : 10,
+                          rightMargin,
+                          8,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: EdgeInsets.only(left: contentInset),
+                              child: _chrome(!side),
+                            ),
+                            if (_problem case final problem?)
+                              Semantics(
+                                liveRegion: true,
+                                child: TextButton(
+                                  onPressed: _controller == null
+                                      ? () => unawaited(_open())
+                                      : () => setState(() => _problem = null),
+                                  child: Text(problem, maxLines: 2),
+                                ),
+                              ),
+                            Expanded(
+                              child: state == null
+                                  ? Center(
+                                      child: Text(
+                                        _opening
+                                            ? 'Opening the study…'
+                                            : 'Study unavailable',
+                                      ),
+                                    )
+                                  : Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Expanded(
+                                          child: _instrument(
+                                            state,
+                                            side ? scale : null,
+                                            leftInset: contentInset,
+                                            rightInset: canvasRightInset,
+                                          ),
+                                        ),
+                                        if (side) ...[
+                                          SizedBox(width: sourceGap),
+                                          SizedBox(
+                                            width: sourceWidth,
+                                            child: Padding(
+                                              padding: EdgeInsets.only(
+                                                top: 65 * scale,
+                                              ),
+                                              child: _source(
+                                                state,
+                                                typographyScale: scale,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                            ),
+                            if (state != null)
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  left: side ? contentInset + 40 * scale : 0,
+                                ),
+                                child: _trail(state),
+                              ),
+                            if (state != null && side)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Padding(
+                                  padding: EdgeInsets.only(left: contentInset),
+                                  child: SizedBox(
+                                    width:
+                                        instrumentWidth -
+                                        contentInset -
+                                        canvasRightInset,
+                                    child: _transport(state, compact: false),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  Widget _chrome() => Row(
-    children: [
-      MenuAnchor(
-        childFocusNode: _studyControl,
-        menuChildren: [
-          _menu('ISN source', _StudyCommand.source),
-          _menu('Draw this differently', _StudyCommand.views),
-          _menu('Import…', _StudyCommand.intake),
-          _menu('Search actions', _StudyCommand.search),
-          _menu('Undo model edit', _StudyCommand.undo),
-          if (_exampleLink != null)
-            _menu('Return to example', _StudyCommand.returnToExample),
-        ],
-        builder: (context, menu, child) => TextButton(
-          focusNode: _studyControl,
-          onPressed: menu.isOpen ? menu.close : menu.open,
+  Widget _chrome(bool compact) {
+    final study = MenuAnchor(
+      childFocusNode: _studyControl,
+      menuChildren: [
+        _menu('ISN source', _StudyCommand.source),
+        _menu('Draw this differently', _StudyCommand.views),
+        _menu('Import…', _StudyCommand.intake),
+        _menu('Search actions', _StudyCommand.search),
+        _menu('Undo model edit', _StudyCommand.undo),
+        if (_exampleLink != null)
+          _menu('Return to example', _StudyCommand.returnToExample),
+      ],
+      builder: (context, menu, child) => TextButton(
+        focusNode: _studyControl,
+        onPressed: menu.isOpen ? menu.close : menu.open,
+        child: Semantics(
+          label: 'Study: ${_siteStudy?.title ?? 'Falling ball'}',
+          excludeSemantics: true,
           child: Text(
-            'Study: ${_siteStudy?.title ?? 'Falling ball'} ▾',
+            '${_siteStudy?.title ?? 'Falling ball'} ▾',
             style: const TextStyle(fontStyle: FontStyle.italic),
           ),
         ),
       ),
-      const Spacer(),
-      TextButton(onPressed: _settings, child: const Text('Settings')),
-    ],
-  );
+    );
+    final settings = TextButton(
+      onPressed: _settings,
+      child: const Text('Settings'),
+    );
+    return compact
+        ? Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            children: [study, settings],
+          )
+        : Row(children: [study, const Spacer(), settings]);
+  }
 
   MenuItemButton _menu(String text, _StudyCommand command) => MenuItemButton(
     onPressed: _state == null && command != _StudyCommand.returnToExample
@@ -441,14 +560,18 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     }
   }
 
-  Widget _source(WorkbenchState state, {FocusNode? focusNode}) =>
-      SourceWorkspace(
-        state: state,
-        palette: _palette,
-        focusNode: focusNode ?? _editor,
-        onEdit: (source) => unawaited(_send(EditSource(source))),
-        onUndo: () => _command(_StudyCommand.undo),
-      );
+  Widget _source(
+    WorkbenchState state, {
+    FocusNode? focusNode,
+    double typographyScale = 1,
+  }) => SourceWorkspace(
+    state: state,
+    palette: _palette,
+    focusNode: focusNode ?? _editor,
+    typographyScale: typographyScale,
+    onEdit: (source) => unawaited(_send(EditSource(source))),
+    onUndo: () => _command(_StudyCommand.undo),
+  );
 
   void _showSource() {
     final controller = _controller;
@@ -493,20 +616,39 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     );
   }
 
-  Widget _instrument(WorkbenchState state) => LayoutBuilder(
+  Widget _instrument(
+    WorkbenchState state,
+    double? stageScale, {
+    required double leftInset,
+    required double rightInset,
+  }) => LayoutBuilder(
     builder: (context, box) {
       final shown =
           state.frame?.request.context.coordinate ?? state.displayed.coordinate;
       final bounded = _bounded(state.displayed.model.source);
-      final step = _stepOf(state.selected);
-      final body = box.maxHeight < 340 ? 10.0 : 16.0;
+      final body = stageScale == null
+          ? (box.maxHeight < 340 ? 10.0 : 16.0)
+          : 32 * stageScale;
+      final theme =
+          Theme.of(context).extension<WorkbenchTheme>() ?? _palette.workbench;
+      final preferenceScale =
+          PreferencesScope.maybeOf(context)?.value(Settings.coordinateScale) ??
+          1.0;
+      final target =
+          theme.number('regions.coordinate.size') *
+          (stageScale ?? 1) *
+          preferenceScale;
       final digit = math
-          .min(box.maxWidth * 0.24, box.maxHeight * 0.23)
-          .clamp(34.0, 186.0);
-      final split = shown.display.split('.');
-      final axisLabel = _siteStudy == null
-          ? 'time, t, in seconds'
-          : 'Coordinate, t';
+          .min(target, math.min(box.maxWidth * 0.38, box.maxHeight * 0.3))
+          .clamp(34.0, 480.0);
+      final weight = theme.number('regions.coordinate.weight');
+      final compact =
+          box.maxWidth < 580 || MediaQuery.textScalerOf(context).scale(15) > 20;
+      final overlayCoordinate =
+          stageScale != null &&
+          bounded &&
+          (_controller?.previewFrame ?? state.frame)?.request.context.view.id ==
+              'orbit';
       final displayUnit = _siteStudy == null ? ' seconds' : '';
       final diagnostic = state.frame?.diagnostics
           .where((entry) => entry.severity == DiagnosticSeverity.error)
@@ -514,52 +656,77 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       final previewNotice = state.preview == null
           ? null
           : 'Previewing ${state.preview!.label.replaceFirst('View: ', '')} · readings unchanged';
+      final axisLabel = Text.rich(
+        TextSpan(
+          children: _siteStudy == null
+              ? [
+                  const TextSpan(text: 'time, '),
+                  TextSpan(
+                    text: 't',
+                    style: TextStyle(
+                      fontFamily: theme.font('global.font.notation'),
+                    ),
+                  ),
+                  const TextSpan(text: ', in seconds'),
+                ]
+              : [const TextSpan(text: 'Coordinate, t')],
+        ),
+        style: TextStyle(
+          color: theme.colour('regions.coordinate.label'),
+          fontFamily: theme.font('global.font.ui'),
+          fontStyle: FontStyle.italic,
+          fontSize: 14 * (stageScale ?? 1),
+        ),
+      );
+      final coordinate = CoordinateDisplay(
+        value: shown.display,
+        unit: displayUnit,
+        style: TextStyle(
+          color: theme.colour('regions.coordinate.ink'),
+          fontFamily: theme.font('global.font.display'),
+          fontSize: digit,
+          fontWeight:
+              FontWeight.values[((weight / 100).round() - 1).clamp(0, 8)],
+          height: 0.87,
+        ),
+      );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: EdgeInsets.only(top: body),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    axisLabel,
-                    style: const TextStyle(fontStyle: FontStyle.italic),
-                  ),
-                ),
-                TextButton(
-                  key: _viewAnchor,
-                  onPressed: () => _viewMenu(context, null),
-                  child: Text('${state.displayed.view.label} ▾'),
-                ),
-              ],
+            padding: EdgeInsets.only(
+              top: body,
+              left: leftInset,
+              right: rightInset,
             ),
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Semantics(
-              container: true,
-              label: 'Coordinate ${shown.display}$displayUnit',
-              excludeSemantics: true,
-              child: Text.rich(
-                TextSpan(
-                  text: split.first,
-                  children: [
-                    if (split.length > 1)
-                      TextSpan(
-                        text: '.${split.last}',
-                        style: TextStyle(fontSize: digit * 0.64),
+            child: compact
+                ? Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      axisLabel,
+                      TextButton(
+                        key: _viewAnchor,
+                        onPressed: () => _viewMenu(context, null),
+                        child: _viewButtonLabel(state.displayed.view.label),
                       ),
-                  ],
-                ),
-                style: TextStyle(
-                  fontFamily: _palette.displayFont,
-                  fontSize: digit,
-                  height: 0.87,
-                ),
-              ),
-            ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: axisLabel),
+                      TextButton(
+                        key: _viewAnchor,
+                        onPressed: () => _viewMenu(context, null),
+                        child: _viewButtonLabel(state.displayed.view.label),
+                      ),
+                    ],
+                  ),
           ),
+          if (!overlayCoordinate)
+            Padding(
+              padding: EdgeInsets.only(left: leftInset, right: rightInset),
+              child: coordinate,
+            ),
           if (state.preview case final view?)
             Row(
               children: [
@@ -602,73 +769,150 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
               ),
             ),
           Expanded(
-            child: OrbitInstrument(
-              palette: _palette,
-              frame: _controller?.previewFrame ?? state.frame,
-              paths: _traceResult.paths,
-              gaps: _traceResult.gaps,
-              staleMarks: state.staleMarks,
-              onInspect: () => unawaited(
-                _send(
-                  InspectReading(
-                    'Inspected ${_siteStudy?.readingQuery ?? 'height'}',
-                  ),
-                ),
-              ),
-              onViews: _viewMenu,
-              onPlayback: _playback,
-              onScrub: (fraction) {
-                if (bounded) {
-                  _scrub((fraction * _lastStep).round(), ScrubPhase.keyboard);
-                }
-              },
-            ),
-          ),
-          if (bounded)
-            Row(
-              children: [
-                TextButton(
-                  onPressed: step < _lastStep || _playing ? _playback : null,
-                  child: Text(
-                    _reduceMotion
-                        ? 'Step coordinate'
-                        : _playing
-                        ? 'Pause'
-                        : 'Play',
-                  ),
-                ),
-                if (!_reduceMotion)
-                  DropdownButton<double>(
-                    value: _rate,
-                    underline: const SizedBox.shrink(),
-                    items: [
-                      for (final rate in playbackRates)
-                        DropdownMenuItem(
-                          value: rate,
-                          child: Text(
-                            '${hundredths((rate * 100).round()).key} s/s',
-                          ),
-                        ),
+            child: overlayCoordinate
+                ? Stack(
+                    children: [
+                      Positioned.fill(child: _canvas(state, bounded)),
+                      Positioned(
+                        left: leftInset,
+                        right: rightInset,
+                        top: 18 * stageScale,
+                        child: IgnorePointer(child: coordinate),
+                      ),
                     ],
-                    onChanged: (rate) {
-                      if (rate == null) return;
-                      setState(() => _rate = rate);
-                      _player?.rate = rate;
-                    },
-                  ),
-                if (box.maxWidth >= 580)
-                  Text(
-                    _reduceMotion ? '0–3 s' : '0–3 s · up to 1 s/s',
-                    style: TextStyle(color: _palette.secondary),
-                  ),
-                Expanded(child: _scrubber(step)),
-              ],
-            )
-          else
-            const Text('Playback needs an authored coordinate range.'),
+                  )
+                : _canvas(state, bounded),
+          ),
+          if (stageScale == null) _transport(state, compact: compact),
         ],
       );
     },
+  );
+
+  Widget _viewButtonLabel(String label) {
+    if (!label.contains('◠')) return Text('$label ▾');
+    final parts = label.split('◠');
+    if (parts.length != 2) return Text('$label ▾');
+    if (MediaQuery.textScalerOf(context).scale(15) > 20) {
+      return Text('${parts[0].trimRight()} ${parts[1].trimLeft()} ▾');
+    }
+    return Builder(
+      builder: (context) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        return Semantics(
+          label: '${parts[0].trimRight()} ${parts[1].trimLeft()}',
+          excludeSemantics: true,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(parts[0].trimRight()),
+              SizedBox(width: 4 * scale),
+              SizedBox(
+                width: 10 * scale,
+                height: 6 * scale,
+                child: CustomPaint(
+                  painter: OrbitGlyph(
+                    DefaultTextStyle.of(context).style.color ?? _palette.ink,
+                    scale,
+                  ),
+                ),
+              ),
+              SizedBox(width: 4 * scale),
+              Text(parts[1].trimLeft()),
+              SizedBox(width: 4 * scale),
+              const Text('▾'),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _transport(WorkbenchState state, {required bool compact}) {
+    if (!_bounded(state.displayed.model.source)) {
+      return const Text('Playback needs an authored coordinate range.');
+    }
+
+    final step = _stepOf(state.selected);
+    final controls = <Widget>[
+      TextButton(
+        onPressed: step < _lastStep || _playing ? _playback : null,
+        child: Text(
+          _reduceMotion
+              ? 'Step coordinate'
+              : _playing
+              ? 'Pause'
+              : 'Play',
+        ),
+      ),
+      if (!_reduceMotion)
+        DropdownButton<double>(
+          value: _rate,
+          underline: const SizedBox.shrink(),
+          items: [
+            for (final rate in playbackRates)
+              DropdownMenuItem(
+                value: rate,
+                child: Text('${hundredths((rate * 100).round()).key} s/s'),
+              ),
+          ],
+          onChanged: (rate) {
+            if (rate == null) return;
+            setState(() => _rate = rate);
+            _player?.rate = rate;
+          },
+        ),
+      if (!compact)
+        Text(
+          _reduceMotion ? '0–3 s' : '0–3 s · up to 1 s/s',
+          style: TextStyle(color: _palette.secondary),
+        ),
+    ];
+    return compact
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(children: controls),
+              _scrubber(step),
+            ],
+          )
+        : Row(
+            children: [
+              ...controls,
+              Expanded(child: _scrubber(step)),
+            ],
+          );
+  }
+
+  Widget _canvas(WorkbenchState state, bool bounded) => ColoredBox(
+    color: _palette.ground,
+    child: OrbitInstrument(
+      palette: _palette,
+      frame: _controller?.previewFrame ?? state.frame,
+      paths: _traceResult.paths,
+      gaps: _traceResult.gaps,
+      hiddenGuide: _traceResult.hiddenGuide,
+      traceCoordinates: _traceCoordinates,
+      guideReading: 'seen',
+      scopes:
+          (_controller?.previewFrame ?? state.frame)?.request.context.view.id ==
+              'orbit'
+          ? _traceResult.scopes
+          : const [],
+      staleMarks: state.staleMarks,
+      onInspect: () => unawaited(
+        _send(
+          InspectReading('Inspected ${_siteStudy?.readingQuery ?? 'height'}'),
+        ),
+      ),
+      onViews: _viewMenu,
+      onPlayback: _playback,
+      onScrub: (fraction) {
+        if (bounded) {
+          _scrub((fraction * _lastStep).round(), ScrubPhase.keyboard);
+        }
+      },
+    ),
   );
 
   Widget _scrubber(int step) => CallbackShortcuts(

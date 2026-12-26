@@ -2,9 +2,10 @@
 
 Run from app/:  python tool/subset_fonts.py   (needs fontTools: pip install fonttools)
 
-The full upstream fonts are read from git (SOURCE_REV), so the script is repeatable and a
-wider range only needs a new entry in RANGES. The optical-size axis is pinned to its default,
-which is what Flutter renders anyway (nothing sets 'opsz'); the weight axis stays.
+The full upstream fonts are read from git (SOURCE_REV), except BodoniModa-Italic,
+which is kept in assets/fonts and augmented in place. A wider range only needs a new
+entry in RANGES. The optical-size axis is pinned to its default, which is what Flutter
+renders anyway (nothing sets 'opsz'); the weight axis stays.
 
 On the web Flutter fetches missing glyphs from fonts.gstatic.com, which the CSP blocks, so
 every character used in lib/ and assets/ (and the key symbols in KEYS) must be in each font.
@@ -165,6 +166,14 @@ def main():
         font.save(path)
         print(f'{name}: {before} → {len(font.getGlyphOrder())} glyphs, {path.stat().st_size:,} bytes'
               + (f'; no donor for {"".join(map(chr, unfilled))}' if unfilled else ''))
+    italic_path = FONT_DIR / 'BodoniModa-Italic.ttf'
+    italic = TTFont(italic_path)
+    if 'gvar' in italic:
+        _ = italic['gvar']
+    unfilled = fill_gaps(italic, donor_fonts)
+    italic.save(italic_path)
+    print(f'BodoniModa-Italic: {len(italic.getGlyphOrder())} glyphs, {italic_path.stat().st_size:,} bytes'
+          + (f'; no donor for {"".join(map(chr, unfilled))}' if unfilled else ''))
 
 
 if __name__ == '__main__':

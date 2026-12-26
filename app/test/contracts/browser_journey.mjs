@@ -11,6 +11,7 @@ const build = process.env.WORKBENCH_BUILD ?? path.join('build', 'web');
 const frames = process.env.WORKBENCH_SCREENSHOTS;
 const siteOnly = process.argv.includes('--site');
 const viewportOnly = process.argv.includes('--viewports');
+const settingsOnly = process.argv.includes('--settings');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function connect(url) {
@@ -38,6 +39,27 @@ async function connect(url) {
       calls.set(id, {resolve, reject, method, timer});
       ws.send(JSON.stringify({id, method, params}));
     }),
+    // Subscribe before triggering navigation, so polling never races the old document.
+    navigate: async action => {
+      let listener;
+      let timer;
+      const arrived = new Promise((resolve, reject) => {
+        listener = ({data}) => {
+          const message = JSON.parse(data);
+          if (message.method === 'Page.frameNavigated' && !message.params.frame.parentId) {
+            resolve();
+          }
+        };
+        ws.addEventListener('message', listener);
+        timer = setTimeout(() => reject(new Error('CDP timeout: main-frame navigation')), 10000);
+      });
+      try {
+        await Promise.all([arrived, action()]);
+      } finally {
+        clearTimeout(timer);
+        ws.removeEventListener('message', listener);
+      }
+    },
   };
 }
 
@@ -104,6 +126,36 @@ async function clickAt(x, y, button = 'left') {
   }
 }
 
+async function touchAt(x, y) {
+  await tab.send('Input.dispatchTouchEvent', {
+    type: 'touchStart', touchPoints: [{x, y}],
+  });
+  await tab.send('Input.dispatchTouchEvent', {
+    type: 'touchEnd', touchPoints: [],
+  });
+}
+
+async function touchSwipe(x, from, to) {
+  await tab.send('Input.dispatchTouchEvent', {
+    type: 'touchStart', touchPoints: [{x, y: from}],
+  });
+  for (let i = 1; i <= 8; i++) {
+    await tab.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{x, y: from + (to - from) * i / 8}],
+    });
+    await sleep(20);
+  }
+  await tab.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+  await sleep(400);
+}
+
+async function returnToStep(pattern, preview) {
+  await click(pattern);
+  // The previous step's return button can remain in semantics until the next frame.
+  await waitFor(preview);
+  await click('^Return here ⏎$');
+}
+
 async function key(key, code, windowsVirtualKeyCode, modifiers = 0) {
   for (const type of ['keyDown', 'keyUp']) {
     await tab.send('Input.dispatchKeyEvent', {type, key, code, windowsVirtualKeyCode, modifiers});
@@ -121,17 +173,25 @@ async function edit(text) {
     } : null;
   };
   if (!await evalPage(focusedInput)) {
-    const editor = await evalPage(semanticRect, '^ISN source editor$');
-    // The 1440px layout keeps notation to the right of the instrument.
-    // Some Chrome builds merge a TextField's label into an editable child.
-    const {x, y} = editor ?? {x: 1100, y: 148};
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await tab.send('Input.dispatchMouseEvent', {
-        type, x, y, button: 'left', clickCount: 1,
-      });
+    let editor = await evalPage(semanticRect, '^ISN source editor$');
+    if (!editor) {
+      await click('^Study: Falling ball$');
+      await click('^ISN source$');
+      for (let i = 0; i < 20 && !await evalPage(focusedInput); i++) await sleep(50);
+      editor = await evalPage(semanticRect, '^ISN source editor$');
     }
-    for (let i = 0; i < 20 && !await evalPage(focusedInput); i++) await sleep(50);
+    if (!await evalPage(focusedInput)) {
+      assert.ok(editor, 'ISN source editor is not accessible');
+      const {x, y} = editor;
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await tab.send('Input.dispatchMouseEvent', {
+          type, x, y, button: 'left', clickCount: 1,
+        });
+      }
+      for (let i = 0; i < 20 && !await evalPage(focusedInput); i++) await sleep(50);
+    }
   }
+  assert.ok(await evalPage(focusedInput), 'ISN source editor did not receive focus');
   await key('a', 'KeyA', 65, 2);
   for (let i = 0; i < 20; i++) {
     const active = await evalPage(focusedInput);
@@ -141,7 +201,8 @@ async function edit(text) {
   await tab.send('Input.insertText', {text});
   await sleep(100);
   const active = await evalPage(focusedInput);
-  if (active) assert.equal(active.value.replace(/\r/g, ''), text.replace(/\r/g, ''));
+  assert.ok(active, 'ISN source editor lost focus');
+  assert.equal(active.value.replace(/\r/g, ''), text.replace(/\r/g, ''));
 }
 
 async function capture(name) {
@@ -175,49 +236,54 @@ async function exerciseStudy() {
   await capture('01-orbit-rest');
   await edit(source(12));
   await waitFor('height 9\\.75');
-  await waitFor('^Node 2, Edited source');
+  await waitFor('^Step 2, Model edit: Edited source');
   await edit(source(12).replace('12 - t', '12 - '));
   await waitFor('Showing revision 2 · draft has [0-9]+ error');
   await waitFor('height 9\\.75');
-  assert.equal(await evalPage(semanticRect, '^Node 3,'), null);
+  assert.equal(await evalPage(semanticRect, '^Step 3,'), null);
   await capture('02-invalid-draft');
   await edit(source(14));
   await waitFor('height 11\\.75');
   assert.equal(await evalPage(semanticRect, 'draft has [0-9]+ error'), null);
   const scrubber = await waitFor('^Scrub t, in seconds$');
-  await clickAt(scrubber.width > 100 ? scrubber.left + 12 : 229, scrubber.y);
+  await clickAt(scrubber.x, scrubber.y);
+  await key('Home', 'Home', 36);
   await waitFor('\\bCoordinate 0 seconds\\b');
-  await waitFor('height 14$');
-  await click('height 14$');
-  await waitFor('^Node 4, Inspected height');
+  await waitFor('^height 14(?:\\s|$)');
+  await click('^height 14(?:\\s|$)');
+  await waitFor('^Step 4, Observation: Inspected height');
   await click('^Study: Falling ball');
   await click('^Undo model edit$');
-  await waitFor('^Node 5, Undid edited source');
-  await waitFor('height 12$');
-  await click('^Node 2, Edited source');
+  await waitFor('^Step 5, Undo \\(model edit\\): Undid edited source');
+  await waitFor('^height 12(?:\\s|$)');
+  await returnToStep('^Step 2, Model edit: Edited source',
+    '^Return here:.*Model edit · revision 2 · .* at 2\\.25');
   await waitFor('\\bCoordinate 2\\.25 seconds\\b');
   await waitFor('height 9\\.75');
   await edit(source(20));
-  await waitFor('^Node 6, Edited source, branch from 2');
+  await waitFor('^Step 6, Model edit: Edited source');
   await waitFor('height 17\\.75');
-  await click('^Node 4, Inspected height');
+  await click('^Branch 2 of 2');
+  await returnToStep('^Step 4, Observation: Inspected height',
+    '^Return here:.*Observation · revision 3 · .* at 0');
   await waitFor('\\bCoordinate 0 seconds\\b');
-  await waitFor('height 14$');
+  await waitFor('^height 14(?:\\s|$)');
   await capture('03-returned-branch');
   console.log('Browser journey passed: edit → invalid draft → recovery → scrub → Undo → return → branch.');
-  await click('^View: ◠ Orbit ▾$');
+  await click('^View: Orbit$');
   await click('^View: Lanes$');
-  await waitFor('^Use for this study$');
-  await click('^Use for this study$');
   await waitFor('^View: Lanes ▾$');
-  await waitFor('height 14$');
+  await waitFor('^Step 7, Observation: View: Lanes');
+  await waitFor('^height 14(?:\\s|$)');
   await sleep(1000);
   await capture('04-lanes');
   console.log('Browser view switch passed without changing the reading.');
   await tab.send('Page.reload');
   await waitFor('^View: Lanes ▾$');
-  await waitFor('height 14$');
-  await click('^Node 6, Edited source, branch from 2');
+  await waitFor('^height 14(?:\\s|$)');
+  await click('^Branch 1 of 2');
+  await returnToStep('^Step 6, Model edit: Edited source',
+    '^Return here:.*Model edit · revision 5 · .* at 2\\.25');
   await waitFor('height 17\\.75');
   await capture('06-restored-trail');
   console.log('Browser trail survived reload with both branches and the saved cursor.');
@@ -298,13 +364,13 @@ async function exerciseSite() {
   };
   const returnToExample = async () => {
     await waitFor('\\bCoordinate 17/7\\b');
-    await waitFor('^signal 6$');
+    await waitFor('^signal 6(?:\\s|$)');
     await capture('05-linked-example');
     await click('^Study: Site example');
-    await click('^Return to example$');
+    await tab.navigate(() => click('^Return to example$'));
   };
   try {
-    await tab.send('Page.navigate', {url: `${origin}/examples/`});
+    await tab.navigate(() => tab.send('Page.navigate', {url: `${origin}/examples/`}));
     await expectExample(false);
     const anchor = await evalPage(() => {
       const link = document.querySelector('a');
@@ -312,15 +378,15 @@ async function exerciseSite() {
       return {target: link.target, x: r.x + r.width / 2, y: r.y + r.height / 2};
     });
     assert.equal(anchor.target, '');
-    await clickAt(anchor.x, anchor.y);
+    await tab.navigate(() => clickAt(anchor.x, anchor.y));
     await returnToExample();
     await expectExample(false);
-    await clickAt(anchor.x, anchor.y);
-    await waitFor('^signal 6$');
-    await evalPage(() => history.back());
+    await tab.navigate(() => clickAt(anchor.x, anchor.y));
+    await waitFor('^signal 6(?:\\s|$)');
+    await tab.navigate(() => evalPage(() => history.back()));
     await expectExample(false);
-    await tab.send('Page.navigate', {url: `${origin}/other/`});
-    await tab.send('Page.navigate', {url: `${origin}${linked}`});
+    await tab.navigate(() => tab.send('Page.navigate', {url: `${origin}/other/`}));
+    await tab.navigate(() => tab.send('Page.navigate', {url: `${origin}${linked}`}));
     await returnToExample();
     await expectExample(true);
     console.log('Site handoff passed: plain same-tab link, real reading at 17/7, Back, exact fallback.');
@@ -345,12 +411,68 @@ async function exerciseViewports() {
   }
 }
 
+async function exerciseSettingsShortcut() {
+  for (const [width, height] of [[320, 844], [390, 844], [1440, 900]]) {
+    await tab.send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: 1, mobile: false,
+    });
+    await tab.send('Page.navigate', {url: app});
+    await waitFor('height 0\\.30625');
+    await tab.send('Input.dispatchKeyEvent', {
+      type: 'keyDown', key: 'Control', code: 'ControlLeft',
+      windowsVirtualKeyCode: 17, modifiers: 2,
+    });
+    await key(',', 'Comma', 188, 2);
+    await tab.send('Input.dispatchKeyEvent', {
+      type: 'keyUp', key: 'Control', code: 'ControlLeft', windowsVirtualKeyCode: 17,
+    });
+    await waitFor('^Close settings \\(Esc\\)$');
+    await capture(`settings-${width}`);
+    await key('Escape', 'Escape', 27);
+    await sleep(300);
+    assert.equal(await evalPage(semanticRect, '^Close settings \\(Esc\\)$'), null);
+    await click('^Settings$');
+    await waitFor('^Close settings \\(Esc\\)$');
+    await key('Escape', 'Escape', 27);
+    await sleep(300);
+    {
+      const {x, y} = await waitFor('^Settings$');
+      await touchAt(x, y);
+      await waitFor('^Close settings \\(Esc\\)$');
+      const density = width === 390 ? 'Spacious' : 'Compact';
+      const choice = await waitFor(`^${density} ${density}$`);
+      await touchAt(choice.x, choice.y);
+      let saved;
+      for (let i = 0; i < 30; i++) {
+        saved = await evalPage(() => JSON.parse(localStorage.getItem('isn.workbench.preferences') ?? '{}')
+          .values?.['interface.density']);
+        if (saved === density.toLowerCase()) break;
+        await sleep(50);
+      }
+      assert.equal(saved, density.toLowerCase(), 'Touch did not change density');
+      if (width <= 390) {
+        const hints = await waitFor('^Hints, expanded Hints$');
+        await touchSwipe(width / 2, 740, 410);
+        const scrolledHints = await evalPage(semanticRect, '^Hints, expanded Hints$');
+        assert.ok(!scrolledHints || scrolledHints.y < hints.y, 'Settings content did not scroll');
+        const theme = await waitFor('^Theme Theme$');
+        await touchSwipe(width / 2, 220, 125);
+        const scrolledTheme = await evalPage(semanticRect, '^Theme Theme$');
+        assert.ok(!scrolledTheme || scrolledTheme.y < theme.y, 'Settings navigation did not scroll');
+      }
+      await key('Escape', 'Escape', 27);
+    }
+    console.log(`Settings keyboard, pointer and touch verified at ${width}x${height}.`);
+  }
+}
+
 try {
   await tab.send('Page.enable');
   await tab.send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
-  if (siteOnly) await exerciseSite();
+  if (settingsOnly) await exerciseSettingsShortcut();
+  else if (siteOnly) await exerciseSite();
   else if (viewportOnly) await exerciseViewports();
   else await exerciseStudy();
 } catch (error) {

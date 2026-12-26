@@ -148,6 +148,30 @@ the public editor, scrubber, Study menu and trail in an isolated Chrome
 context against the served web build. For local runs, set `WORKBENCH_URL`
 and `WORKBENCH_CDP` if not using localhost ports 8483 and 9340.
 
+## UI and UX review
+
+CI gates the automated checks, not the manual review below. Passing tests
+are evidence of the asserted behavior, not proof of visual quality,
+usability, reference parity, or user approval. For each visible or
+interaction change:
+
+1. Run the affected widget tests and browser journey; run its `--viewports`
+   check when layout can change.
+2. Compare the live change with the previous version and applicable original
+   references at matching viewport sizes and states, including motion where
+   relevant. Record the audience, task, intended reading order, and evidence
+   for each distinct visual or interaction decision; distinguish requirements
+   from hypotheses. If a reference or comparable state is unavailable, mark
+   the comparison unverified instead of inferring parity.
+3. Exercise keyboard and pointer or touch, narrow and wide layouts, enlarged
+   text, reduced motion, and the relevant loading, empty, error, and recovery
+   states. Verify the actual task and any information or choices it must retain.
+4. Record the reviewer, date, builds and states compared, reference sources,
+   observations, failed predictions, defects and their disposition, and what
+   was not tested. Retain supporting evidence with the review. Unresolved
+   issues or missing evidence must remain explicit rather than being reported
+   as approval. Screenshots alone are not evidence of user approval.
+
 ## Site handoff (§79)
 
 The site uses an ordinary, same-tab `<a href>` to `/workbench/`, with

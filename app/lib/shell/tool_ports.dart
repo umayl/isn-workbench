@@ -3,11 +3,27 @@ import 'dart:convert';
 
 import 'package:isn_core/isn_core.dart';
 
+import '../canvas/scope_arc.dart';
 import '../contracts/workbench.dart';
 import '../study/reading_notation.dart';
 
 typedef _Json = Map<String, dynamic>;
-typedef InstrumentTrace = ({List<List<SceneMark?>> paths, Set<int> gaps});
+typedef InstrumentTrace = ({
+  List<List<SceneMark?>> paths,
+  Set<int> gaps,
+  Set<int> hiddenGuide,
+  List<ScopeArc> scopes,
+});
+typedef _ScopeDefinition = ({
+  String stream,
+  int line,
+  int byteStart,
+  ScopeBounds bounds,
+});
+
+/// One reading of a stream at [t], as the core answered it: [value] is the
+/// core's float, [line] the 1-based source line that won, [gap] a written gap.
+typedef StreamSample = ({double t, double? value, int? line, bool gap});
 
 /// Interim shell adapters. Each is replaced at the composition root when
 /// its owning package lands. Readings are always from the real worker.
@@ -18,18 +34,27 @@ final class ShellBridgeEngine implements StudyEngine {
     this._scene,
     this._paths,
     this._readingQuery,
+    this._alsoRead,
   );
 
   static Future<ShellBridgeEngine> open(
     String? module, {
-    String readingQuery = 'height',
+    String readingQuery = 'drop',
+    List<String> alsoRead = const [],
   }) async {
     // Opened at once on one compilation; the first ready reads.
     final [reading, check, scene, paths] = await IsnCore.openAll(
       4,
       module: module,
     );
-    return ShellBridgeEngine._(check, reading, scene, paths, readingQuery);
+    return ShellBridgeEngine._(
+      check,
+      reading,
+      scene,
+      paths,
+      readingQuery,
+      alsoRead,
+    );
   }
 
   final IsnCore _check;
@@ -37,7 +62,9 @@ final class ShellBridgeEngine implements StudyEngine {
   final IsnCore _scene;
   final IsnCore _paths;
   final String _readingQuery;
+  final List<String> _alsoRead;
   int _pathTicket = 0;
+  int _readTicket = 0;
 
   Future<void> close() => Future.wait([
     _check.close(),
@@ -67,6 +94,7 @@ final class ShellBridgeEngine implements StudyEngine {
 
   @override
   Future<ReadFrame> read(ReadRequest request) async {
+    final ticket = ++_readTicket;
     final (:model, :view, :coordinate) = request.context;
     final doc = '${model.study}:${model.id}';
     final source = _program(request.context);
@@ -77,33 +105,25 @@ final class ShellBridgeEngine implements StudyEngine {
     final scene = _scene.scene(args(source, view.query));
     final json = _json(await reading, 'isn_json');
     final drawing = _json(await scene, 'visn_scene');
-    final r = json['reading'] as _Json?;
-    final value = r?['value'] as _Json?;
-    final kind = switch (r?['kind']) {
-      'value' => ReadingKind.value,
-      'empty' || 'undefined' => ReadingKind.empty,
-      'gap' || 'none' => ReadingKind.gap,
-      'depends' || 'cases' || 'unknown' => ReadingKind.depends,
-      'unfinished' => ReadingKind.unfinished,
-      _ => ReadingKind.error,
-    };
+    if (ticket != _readTicket) throw const SupersededRead();
+    // Further streams read after the first, on the same worker, so neither
+    // supersedes the other.
+    final also = <String, ReadingValue>{};
+    for (final stream in _alsoRead) {
+      if (stream == _readingQuery) continue;
+      final answer = _json(
+        await _reading.respond(args(modelProgram, stream)),
+        'isn_json',
+      );
+      if (ticket != _readTicket) throw const SupersededRead();
+      if (answer['reading'] != null) {
+        also[stream] = _readingOf(answer, model, doc);
+      }
+    }
     return (
       request: request,
       marks: _marks(drawing, doc, source),
-      readings: {
-        _readingQuery: (
-          kind: kind,
-          display: readingNotation(value?['display'] as String? ?? ''),
-          exact: value?['exact'] as bool?,
-          key: value?['key'] as String?,
-          from: switch (r?['from']) {
-            {'start': final int start, 'end': final int end}
-                when end <= model.source.length =>
-              (document: doc, start: start, end: end),
-            _ => null,
-          },
-        ),
-      },
+      readings: {_readingQuery: _readingOf(json, model, doc), ...also},
       diagnostics: [
         ..._diagnostics(json, doc, modelProgram),
         ..._diagnostics(drawing, doc, source),
@@ -111,17 +131,109 @@ final class ShellBridgeEngine implements StudyEngine {
     );
   }
 
+  ReadingValue _readingOf(_Json json, ModelRevision model, String doc) {
+    final r = json['reading'] as _Json?;
+    final value = r?['value'] as _Json?;
+    return (
+      kind: switch (r?['kind']) {
+        'value' => ReadingKind.value,
+        'empty' || 'undefined' => ReadingKind.empty,
+        'gap' || 'none' => ReadingKind.gap,
+        'depends' || 'cases' || 'unknown' => ReadingKind.depends,
+        'unfinished' => ReadingKind.unfinished,
+        _ => ReadingKind.error,
+      },
+      display: readingNotation(value?['display'] as String? ?? ''),
+      exact: value?['exact'] as bool?,
+      key: value?['key'] as String?,
+      from: _readingRange(r?['from'] as _Json?, model.source, doc),
+    );
+  }
+
+  SourceRange? _readingRange(_Json? span, String source, String document) {
+    if (span == null) return null;
+    final start = span['start'];
+    final end = span['end'];
+    final bytes = utf8.encode(source);
+    if (start is! int ||
+        end is! int ||
+        start < 0 ||
+        end < start ||
+        end > bytes.length) {
+      return null;
+    }
+    try {
+      return (
+        document: document,
+        start: utf8.decode(bytes.sublist(0, start)).length,
+        end: utf8.decode(bytes.sublist(0, end)).length,
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Reads each of [streams] at each coordinate. Every value is the core's.
+  Future<Map<String, List<StreamSample>>?> sample(
+    ModelRevision model,
+    List<String> streams,
+    List<AxisCoordinate> coordinates,
+  ) async {
+    final ticket = ++_pathTicket;
+    final program = _modelProgram(model);
+    final out = <String, List<StreamSample>>{};
+    for (final stream in streams) {
+      final samples = <StreamSample>[];
+      for (final at in coordinates) {
+        if (ticket != _pathTicket) return null;
+        final answer = await _paths.respond(
+          jsonEncode({'source': program, 'query': stream, 'at': at.key}),
+        );
+        if (ticket != _pathTicket || answer is Dropped) return null;
+        final r = _json(answer, 'isn_json')['reading'] as _Json?;
+        final value = r?['value'] as _Json?;
+        samples.add((
+          t: at.number ?? double.parse(at.key),
+          value: r?['kind'] == 'value'
+              ? (value?['float'] as num?)?.toDouble()
+              : null,
+          line: switch (r?['from']) {
+            {'line': final int line} => line,
+            _ => null,
+          },
+          gap: r?['kind'] == 'gap' || r?['kind'] == 'none',
+        ));
+      }
+      out[stream] = List.unmodifiable(samples);
+    }
+    return out;
+  }
+
   Future<InstrumentTrace> trace(
     TrailContext context,
     List<String> queries,
-    List<AxisCoordinate> coordinates,
-  ) async {
+    List<AxisCoordinate> coordinates, {
+    String? guideReading,
+    String? scopeReading,
+  }) async {
     final ticket = ++_pathTicket;
     final source = _program(context);
     final doc = '${context.model.study}:${context.model.id}';
     final tracks = <List<SceneMark?>>[];
     final gaps = <int>{};
-    const dropped = (paths: <List<SceneMark?>>[], gaps: <int>{});
+    final hiddenGuide = <int>{};
+    const dropped = (
+      paths: <List<SceneMark?>>[],
+      gaps: <int>{},
+      hiddenGuide: <int>{},
+      scopes: <ScopeArc>[],
+    );
+    final modelProgram = _modelProgram(context.model);
+    final definitions = scopeReading == null || context.model.imports.isNotEmpty
+        ? <_ScopeDefinition>[]
+        : await _scopeDefinitions(context.model, scopeReading);
+    if (ticket != _pathTicket) return dropped;
+    final winners = List<int?>.filled(coordinates.length, null);
     for (final (layer, query) in queries.indexed) {
       final track = <SceneMark?>[];
       for (final (index, at) in coordinates.indexed) {
@@ -136,18 +248,43 @@ final class ShellBridgeEngine implements StudyEngine {
           doc,
           source,
         ).where((mark) => mark.drawn).firstOrNull;
-        track.add(mark);
-        if (layer == 2 && mark == null) {
+        if (layer == 1 && definitions.isNotEmpty) {
+          final answer = await _paths.respond(
+            jsonEncode({
+              'source': modelProgram,
+              'query': scopeReading,
+              'at': at.key,
+            }),
+          );
+          if (ticket != _pathTicket || answer is Dropped) return dropped;
+          final reading = _json(answer, 'isn_json')['reading'] as _Json?;
+          if (reading?['kind'] == 'value') {
+            if (reading?['from'] case {
+              'in': 'source',
+              'start': final int start,
+            }) {
+              winners[index] = start;
+            }
+          }
+        }
+        if (layer == 2 && guideReading != null) {
           final probe = await _paths.respond(
             jsonEncode({
-              'source': _modelProgram(context.model),
-              'query': 'seen',
+              'source': modelProgram,
+              'query': guideReading,
               'at': at.key,
             }),
           );
           if (ticket != _pathTicket || probe is Dropped) return dropped;
           final reading = _json(probe, 'isn_json')['reading'] as _Json?;
           if (reading?['kind'] == 'gap') gaps.add(index);
+          if (reading?['kind'] != 'gap' &&
+              (reading?['kind'] != 'value' || reading?['from'] == null)) {
+            hiddenGuide.add(index);
+          }
+          track.add(mark);
+        } else {
+          track.add(mark);
         }
       }
       tracks.add(List.unmodifiable(track));
@@ -155,7 +292,79 @@ final class ShellBridgeEngine implements StudyEngine {
     return (
       paths: List<List<SceneMark?>>.unmodifiable(tracks),
       gaps: Set<int>.unmodifiable(gaps),
+      hiddenGuide: Set<int>.unmodifiable(hiddenGuide),
+      scopes: List<ScopeArc>.unmodifiable([
+        for (final definition in definitions)
+          (
+            stream: definition.stream,
+            line: definition.line,
+            start: definition.bounds.start,
+            end: definition.bounds.end,
+            startClosed: definition.bounds.startClosed,
+            endClosed: definition.bounds.endClosed,
+            point: definition.bounds.point,
+            wins: List<bool>.unmodifiable([
+              for (final winner in winners) winner == definition.byteStart,
+            ]),
+          ),
+      ]),
     );
+  }
+
+  Future<List<_ScopeDefinition>> _scopeDefinitions(
+    ModelRevision model,
+    String stream,
+  ) async {
+    final answer = _json(
+      await _paths.respond(
+        jsonEncode({'source': model.source, 'outline': true}),
+      ),
+      'isn_json',
+    );
+    final rows = (answer['outline'] as _Json?)?['streams'] as List? ?? const [];
+    final bytes = utf8.encode(model.source);
+    final definitions = <_ScopeDefinition>[];
+    for (final row in rows) {
+      if (row is! _Json ||
+          row['name'] != stream ||
+          row['params'] is! List ||
+          (row['params'] as List).isNotEmpty) {
+        continue;
+      }
+      for (final entry in row['entries'] as List? ?? const []) {
+        if (entry is! _Json) continue;
+        final span = entry['span'];
+        final scope = entry['scope'];
+        if (span is! _Json || scope is! _Json) continue;
+        final start = scope['start'], end = scope['end'];
+        final entryStart = span['start'], line = span['line'];
+        if (start is! int ||
+            end is! int ||
+            entryStart is! int ||
+            line is! int ||
+            start < 0 ||
+            end <= start ||
+            end > bytes.length) {
+          continue;
+        }
+        try {
+          final bounds = literalScopeBounds(
+            utf8.decode(bytes.sublist(start, end)),
+          );
+          if (bounds != null) {
+            definitions.add((
+              stream: stream,
+              line: line,
+              byteStart: entryStart,
+              bounds: bounds,
+            ));
+          }
+        } on FormatException {
+          continue;
+        }
+      }
+    }
+    return definitions;
   }
 
   String _program(TrailContext context) {

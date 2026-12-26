@@ -155,7 +155,9 @@ animation time. Run the locator regressions with
 `node --test test/contracts/browser_semantics_test.mjs` from `app`.
 On failure, the journey records the attempted inputs, trusted DOM events,
 focus and blur timeline, actual hit targets and ancestor styles, device
-metadata and uncaught runtime exceptions. Set `WORKBENCH_DIAGNOSTICS` for
+metadata and uncaught runtime exceptions. Pointer and focus events and hit
+targets include their DOM ancestor chain to help identify overlay owners.
+Set `WORKBENCH_DIAGNOSTICS` for
 JSON evidence, the browser accessibility tree and a failure screenshot, and
 `WORKBENCH_SCREENSHOTS` for normal journey snapshots. CI uploads failure
 evidence as `browser-failure-evidence`; evidence

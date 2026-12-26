@@ -94,10 +94,10 @@ async function evalPage(fn, ...args) {
   return reply.result.value;
 }
 
-async function waitFor(pattern) {
+async function waitFor(pattern, pointerReady = false) {
   const end = Date.now() + 45000;
   while (Date.now() < end) {
-    const hit = await evalPage(semanticRect, pattern);
+    const hit = await evalPage(semanticRect, pattern, pointerReady);
     if (hit) return hit;
     await sleep(100);
   }

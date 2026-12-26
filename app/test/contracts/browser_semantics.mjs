@@ -1,5 +1,5 @@
 // These functions are serialized into the page by the CDP journey.
-export function semanticRect(pattern) {
+export function semanticRect(pattern, pointerReady = false) {
   const matches = [];
   const labels = [];
   const expression = pattern === null ? null : new RegExp(pattern);
@@ -16,6 +16,15 @@ export function semanticRect(pattern) {
         const r = element.getBoundingClientRect();
         if (expression?.test(label) && r.width && r.height &&
             r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight) {
+          if (pointerReady) {
+            let hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            while (hit?.shadowRoot?.elementFromPoint) {
+              const next = hit.shadowRoot.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+              if (!next || next === hit) break;
+              hit = next;
+            }
+            if (hit !== element && !element.contains(hit)) continue;
+          }
           matches.push({label, x: r.x + r.width / 2, y: r.y + r.height / 2,
             left: r.left, width: r.width,
             area: r.width * r.height});

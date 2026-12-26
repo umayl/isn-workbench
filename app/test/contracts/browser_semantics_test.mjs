@@ -25,8 +25,8 @@ function page(nodes, activeElement = null) {
   });
 }
 
-function evaluate(fn, context, arg = null) {
-  return vm.runInContext(`(${fn})(${JSON.stringify(arg)})`, context);
+function evaluate(fn, context, arg = null, ...args) {
+  return vm.runInContext(`(${fn})(${[arg, ...args].map(x => JSON.stringify(x)).join(',')})`, context);
 }
 
 test('finds the native labelled editor inside Flutter shadow semantics', () => {
@@ -46,6 +46,32 @@ test('keeps Flutter semantic buttons reachable', () => {
   button.textContent = 'Study: Falling ball';
   assert.equal(evaluate(semanticRect, page([button]), '^Study: Falling ball$').label,
     'Study: Falling ball');
+});
+
+test('pointer readiness rejects an editor covered by an anonymous semantic overlay', () => {
+  const editor = element('TEXTAREA', 'ISN source editor');
+  editor.contains = () => false;
+  const overlay = element('FLT-SEMANTICS', null);
+  const context = page([editor, overlay]);
+  context.document.elementFromPoint = () => overlay;
+  assert.ok(evaluate(semanticRect, context, '^ISN source editor$'));
+  assert.equal(evaluate(semanticRect, context, '^ISN source editor$', true), null);
+  context.document.elementFromPoint = () => editor;
+  assert.equal(evaluate(semanticRect, context, '^ISN source editor$', true).label,
+    'ISN source editor');
+});
+
+test('pointer readiness follows the actual hit target through shadow roots', () => {
+  const editor = element('TEXTAREA', 'ISN source editor');
+  const host = element('FLT-GLASS-PANE', null);
+  host.shadowRoot = {
+    querySelectorAll: () => [editor],
+    elementFromPoint: () => editor,
+  };
+  const context = page([host]);
+  context.document.elementFromPoint = () => host;
+  assert.equal(evaluate(semanticRect, context, '^ISN source editor$', true).label,
+    'ISN source editor');
 });
 
 test('does not treat a missing, unlabelled, hidden or offscreen field as accessible', () => {
@@ -78,6 +104,9 @@ test('diagnostics distinguish a visible editor from a different click recipient'
   const editor = element('TEXTAREA', 'ISN source editor');
   Object.assign(editor, {value: 'height()', selectionStart: 0, selectionEnd: 8});
   const overlay = element('FLT-SEMANTICS', null, {x: 0, y: 0, width: 1440, height: 900});
+  const owner = element('FLT-SEMANTICS', null);
+  owner.textContent = 'Scrub t, in seconds';
+  overlay.parentElement = owner;
   const context = page([editor], overlay);
   Object.assign(context, {
     window: {workbenchInputEvents: []},
@@ -92,6 +121,7 @@ test('diagnostics distinguish a visible editor from a different click recipient'
   assert.equal(state.editors[0].element.label, 'ISN source editor');
   assert.equal(state.editors[0].centerHits[0].tag, 'FLT-SEMANTICS');
   assert.equal(state.editors[0].centerHits[0].label, null);
+  assert.equal(state.editors[0].centerHits[0].ancestors[0].text, 'Scrub t, in seconds');
   assert.equal(state.activeChain[0].tag, 'FLT-SEMANTICS');
   assert.equal(state.device.platform, 'Linux x86_64');
 });
@@ -107,16 +137,19 @@ test('event evidence captures the composed target and final default prevention',
   context.document.addEventListener = (type, listener) => listeners.set(type, listener);
   evaluate(recordInputEvents, context);
   const target = element('TEXTAREA', 'ISN source editor');
+  const parent = element('FLT-SEMANTICS', null);
+  target.getRootNode = () => ({host: parent});
   const event = {
     clientX: 110, clientY: 70, buttons: 1, pointerType: 'mouse',
     isTrusted: true, defaultPrevented: false, composedPath: () => [target],
   };
-  listeners.get('mousedown')(event);
+  listeners.get('pointerdown')(event);
   event.defaultPrevented = true;
   tasks.forEach(task => task());
   const recorded = context.window.workbenchInputEvents[0];
   assert.equal(recorded.target.label, 'ISN source editor');
   assert.equal(recorded.trusted, true);
   assert.equal(recorded.buttons, 1);
+  assert.equal(recorded.ancestors[0].tag, 'FLT-SEMANTICS');
   assert.equal(recorded.defaultPrevented, true);
 });

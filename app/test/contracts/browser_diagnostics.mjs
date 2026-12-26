@@ -8,15 +8,26 @@ export function recordInputEvents() {
     label: element.getAttribute?.('aria-label'),
     text: element.textContent?.trim().replace(/\s+/g, ' ').slice(0, 160),
   } : null;
+  const ancestors = element => {
+    const result = [];
+    for (let parent = element?.parentElement ?? element?.getRootNode?.().host;
+      parent && result.length < 12;
+      parent = parent.parentElement ?? parent.getRootNode?.().host) {
+      result.push(describe(parent));
+    }
+    return result;
+  };
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click',
     'touchstart', 'touchend', 'focus', 'blur', 'keydown', 'input']) {
     document.addEventListener(type, event => {
+      const target = event.composedPath()[0];
       const entry = {
         at: performance.now(), type, trusted: event.isTrusted,
         x: event.clientX, y: event.clientY, button: event.button, buttons: event.buttons,
         pointerType: event.pointerType, key: event.key,
-        target: describe(event.composedPath()[0]),
+        target: describe(target),
       };
+      if (type === 'pointerdown' || type === 'focus') entry.ancestors = ancestors(target);
       window.workbenchInputEvents.push(entry);
       if (window.workbenchInputEvents.length > 64) window.workbenchInputEvents.shift();
       // Include default prevention by Flutter's handlers, not just capture listeners.
@@ -44,13 +55,22 @@ export function editorDiagnostics() {
       selection: [element.selectionStart, element.selectionEnd],
     };
   };
+  const ancestors = element => {
+    const result = [];
+    for (let parent = element?.parentElement ?? element?.getRootNode?.().host;
+      parent && result.length < 12;
+      parent = parent.parentElement ?? parent.getRootNode?.().host) {
+      result.push(describe(parent));
+    }
+    return result;
+  };
   function hitAt(x, y) {
     const hits = [];
     let root = document;
     while (root?.elementFromPoint) {
       const hit = root.elementFromPoint(x, y);
       if (!hit) break;
-      hits.push(describe(hit));
+      hits.push({...describe(hit), ancestors: ancestors(hit)});
       root = hit.shadowRoot;
     }
     return hits;

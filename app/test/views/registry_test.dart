@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -18,19 +19,39 @@ const _model = (
 );
 
 void main() {
-  test('copies VISN views verbatim from the pinned revision', () {
-    final visn = Directory('../../visn/views');
-    if (!visn.existsSync()) {
-      markTestSkipped('the VISN checkout is not beside this repository');
-      return;
-    }
+  test('copies VISN views verbatim from the registry revision', () async {
+    // The bridge's VISN revision predates these views. These fixtures are from
+    // the separate registry revision; their object ids are from its Git tree.
+    const blobs = {
+      'views/lanes.isn': '2dde759eaf963848581115973eaab367fb6b027b',
+      'views/orbit.isn': '52f503786b5a1470e8f806ca300288fba57985db',
+    };
+    final checkout = Platform.environment['VISN_CHECKOUT'];
     for (final base in visnBuiltIns) {
-      final file = File('${visn.path}/${base.path.split('/').last}');
-      expect(
-        base.source,
-        file.readAsStringSync().replaceAll('\r\n', '\n'),
-        reason: base.path,
-      );
+      final file = File('test/fixtures/visn/$visnRevision/${base.path}');
+      final source = file.readAsStringSync().replaceAll('\r\n', '\n');
+      final blob = await Process.start('git', ['hash-object', '--stdin']);
+      blob.stdin.add(utf8.encode(source));
+      await blob.stdin.close();
+      final hash = await utf8.decoder.bind(blob.stdout).join();
+      final errors = await utf8.decoder.bind(blob.stderr).join();
+      expect(await blob.exitCode, 0, reason: errors);
+      expect(hash.trim(), blobs[base.path], reason: base.path);
+      expect(base.source, source, reason: base.path);
+      if (checkout != null && checkout.isNotEmpty) {
+        final pinned = Process.runSync(
+          'git',
+          ['-C', checkout, 'show', '$visnRevision:${base.path}'],
+          stdoutEncoding: utf8,
+          stderrEncoding: utf8,
+        );
+        expect(pinned.exitCode, 0, reason: pinned.stderr.toString());
+        expect(
+          (pinned.stdout as String).replaceAll('\r\n', '\n'),
+          source,
+          reason: '$visnRevision:${base.path}',
+        );
+      }
     }
   });
 

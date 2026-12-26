@@ -17,7 +17,7 @@ extension type _Storage._(JSObject _) implements JSObject {
 final class WebTrailStorage implements TrailStorage {
   const WebTrailStorage();
 
-  static String keyFor(StudyId study) => 'isn-workbench.trail.v1.$study';
+  static String keyFor(StudyId study) => webTrailStorageKey(study);
 
   @override
   Future<String?> read(StudyId study) async =>

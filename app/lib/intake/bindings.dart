@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import '../contracts/workbench.dart';
+import '../editor/isn_lexer.dart';
 import 'content_id.dart';
 import 'intake_issue.dart';
 import 'layers.dart';
@@ -76,10 +77,21 @@ Future<OrbitBinding?> _turn(
   _Endpoint? first, last;
   for (final stream in outline.streams) {
     if (!members.contains(stream.name)) continue;
-    if (stream.params.isNotEmpty) return null;
     for (final entry in stream.entries) {
-      final ends = _scopeEnds(source.substring(entry.scope.start, entry.scope.end));
+      final ends = _scopeEnds(
+        source.substring(entry.scope.start, entry.scope.end),
+      );
       if (ends == null) return null;
+      final parameters = stream.params.map((p) => p.name).toSet();
+      if ([ends.$1, ends.$2].any(
+        (end) => lex(end).any(
+          (token) =>
+              token.kind == TokenKind.name &&
+              parameters.contains(token.of(end)),
+        ),
+      )) {
+        return null;
+      }
       final start = await _read(respond, source, ends.$1, entry.scope);
       final end = await _read(respond, source, ends.$2, entry.scope);
       if (start == null || end == null) return null;
@@ -141,7 +153,11 @@ Future<_Endpoint?> _read(
       !number.isFinite) {
     return null;
   }
-  return (key: value!['display'] as String, value: number.toDouble(), scope: scope);
+  return (
+    key: value!['display'] as String,
+    value: number.toDouble(),
+    scope: scope,
+  );
 }
 
 OrbitBinding? _radius(
@@ -149,7 +165,8 @@ OrbitBinding? _radius(
   List<String> members,
   TrailContext context,
 ) {
-  ({String display, double magnitude, String coordinate, ReadingValue reading})? best;
+  ({String display, double magnitude, String coordinate, ReadingValue reading})?
+  best;
   for (final frame in seen) {
     if (frame.request.context.model.id != context.model.id) continue;
     for (final MapEntry(key: name, value: reading) in frame.readings.entries) {

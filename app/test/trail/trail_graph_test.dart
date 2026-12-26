@@ -77,17 +77,29 @@ void main() {
   });
 
   test('§79 a site link names one study, so a reload resumes its trail', () {
-    StudyId id(Map<String, String> inputs, {String view = 'orbit'}) =>
-        siteStudyId(
-          revision: '7b0df5f',
-          path: 'a/b.isn',
-          view: view,
-          inputs: inputs,
-        );
+    StudyId id(
+      Map<String, String> inputs, {
+      String view = 'orbit',
+      String coordinateKey = '1/3',
+    }) => siteStudyId(
+      revision: '7b0df5f',
+      path: 'a/b.isn',
+      view: view,
+      inputs: inputs,
+      coordinateKey: coordinateKey,
+    );
     expect(id({'g': '9.8', 'h': '1'}), id({'h': '1', 'g': '9.8'}));
     expect(id({'g': '9.8'}), isNot(id({'g': '9.81'})));
     expect(id({'a': '1&b=2'}), isNot(id({'a': '1', 'b': '2'})));
     expect(id(const {}), isNot(id(const {}, view: 'height')));
+    final first = id(const {}, coordinateKey: '9007199254740992');
+    final second = id(const {}, coordinateKey: '9007199254740993');
+    expect(first, id(const {}, coordinateKey: '9007199254740992'));
+    expect(first, isNot(second));
+    expect(
+      id(const {}, coordinateKey: '1/3'),
+      isNot(id(const {}, coordinateKey: '1:3')),
+    );
   });
 
   test('§79 a restored trail resumes only from the same baseline', () {
@@ -107,9 +119,182 @@ void main() {
     expect(sameBaseline(restored, initialContext(study, height: 14)), isFalse);
   });
 
+  test('baseline compares exact root coordinate keys, not projections', () {
+    const first = (
+      key: '9007199254740992',
+      display: '9007199254740992',
+      number: 9007199254740992.0,
+    );
+    const second = (
+      key: '9007199254740993',
+      display: '9007199254740993',
+      number: 9007199254740992.0,
+    );
+    final initial = initialContext(study);
+    final root = openedExampleRoot(
+      example: 'synthetic',
+      revision: 'abc',
+      context: (model: initial.model, view: initial.view, coordinate: first),
+    );
+    final graph = graphOf(root.id, [root]);
+
+    expect(first.number, second.number);
+    expect(
+      sameBaseline(graph, (
+        model: initial.model,
+        view: initial.view,
+        coordinate: (key: first.key, display: 'rounded', number: null),
+      )),
+      isTrue,
+    );
+    expect(
+      sameBaseline(graph, (
+        model: initial.model,
+        view: initial.view,
+        coordinate: second,
+      )),
+      isFalse,
+    );
+  });
+
+  test('baseline includes the view query, spread and explicit bindings', () {
+    final baseline = initialContext(study);
+    final root = openedExampleRoot(
+      example: 'synthetic',
+      revision: 'abc',
+      context: baseline,
+    );
+    final graph = graphOf(root.id, [root]);
+
+    TrailContext withView({
+      required String query,
+      Map<String, String>? spread,
+      OrbitOffer? acceptedBindings,
+    }) => (
+      model: baseline.model,
+      view: (
+        id: baseline.view.id,
+        label: baseline.view.label,
+        source: baseline.view.source,
+        query: query,
+        origin: baseline.view.origin,
+        spread: spread,
+        acceptedBindings: acceptedBindings,
+      ),
+      coordinate: baseline.coordinate,
+    );
+
+    expect(sameBaseline(graph, withView(query: baseline.view.query)), isTrue);
+    expect(sameBaseline(graph, withView(query: 'lanes(1/3)')), isFalse);
+    expect(
+      sameBaseline(
+        graph,
+        withView(query: baseline.view.query, spread: {'stream': 'f'}),
+      ),
+      isFalse,
+    );
+    expect(
+      sameBaseline(
+        graph,
+        withView(
+          query: baseline.view.query,
+          acceptedBindings: (
+            id: 'offer',
+            revision: 1,
+            view: 'lanes',
+            bindings: [
+              (
+                name: 'position',
+                expression: '1/3',
+                rationale: 'the coordinate',
+                evidence: <SourceRange>[],
+              ),
+            ],
+          ),
+        ),
+      ),
+      isFalse,
+    );
+  });
+
+  test('baseline compares binding expressions even when offer ids match', () {
+    final initial = initialContext(study);
+    TrailContext withBinding(String expression) => (
+      model: initial.model,
+      coordinate: initial.coordinate,
+      view: (
+        id: initial.view.id,
+        label: initial.view.label,
+        source: initial.view.source,
+        query: initial.view.query,
+        origin: initial.view.origin,
+        spread: initial.view.spread,
+        acceptedBindings: (
+          id: 'offer',
+          revision: 1,
+          view: initial.view.id,
+          bindings: [
+            (
+              name: 'position',
+              expression: expression,
+              rationale: 'the coordinate',
+              evidence: [(document: 'model', start: 0, end: 1)],
+            ),
+          ],
+        ),
+      ),
+    );
+    final baseline = withBinding('1/3');
+    final root = openedExampleRoot(
+      example: 'synthetic',
+      revision: 'abc',
+      context: baseline,
+    );
+    final graph = graphOf(root.id, [root]);
+    expect(sameBaseline(graph, withBinding('1/3')), isTrue);
+    expect(sameBaseline(graph, withBinding('2/3')), isFalse);
+  });
+
+  test('baseline preserves import and view origins', () {
+    final initial = initialContext(study);
+    ImportArtifact artifact(String path) => (
+      source: PinnedRepositoryFile('owner', 'repo', path, 'abc'),
+      destination: ImportDestination.library,
+      content: 'value: 1\n',
+    );
+    TrailContext withOrigins(String modelPath, String viewPath) => (
+      coordinate: initial.coordinate,
+      model: (
+        study: initial.model.study,
+        id: initial.model.id,
+        source: initial.model.source,
+        inputs: initial.model.inputs,
+        imports: [artifact(modelPath)],
+      ),
+      view: (
+        id: initial.view.id,
+        label: initial.view.label,
+        source: initial.view.source,
+        query: initial.view.query,
+        origin: artifact(viewPath),
+        spread: initial.view.spread,
+        acceptedBindings: initial.view.acceptedBindings,
+      ),
+    );
+    final root = openedExampleRoot(
+      example: 'synthetic',
+      revision: 'abc',
+      context: withOrigins('model.isn', 'view.isn'),
+    );
+    final graph = graphOf(root.id, [root]);
+    expect(sameBaseline(graph, withOrigins('model.isn', 'view.isn')), isTrue);
+    expect(sameBaseline(graph, withOrigins('other.isn', 'view.isn')), isFalse);
+    expect(sameBaseline(graph, withOrigins('model.isn', 'other.isn')), isFalse);
+  });
+
   group('impact before committing', () {
     test('changed span is exact and half-open in UTF-16', () {
-      expect(changedSpan('d', 'a 10 - t', 'a 12 - t'), (
+      expect(changedSpan('d', 'a 10 - position', 'a 12 - position'), (
         document: 'd',
         start: 3,
         end: 4,
@@ -212,7 +397,7 @@ void main() {
         id: 'orbit',
         label: 'View: ◠ Orbit',
         source: 'orbit',
-        query: 'orbit(height)',
+        query: 'orbit(height, {coordinate})',
         origin: null,
         spread: null,
         acceptedBindings: null,

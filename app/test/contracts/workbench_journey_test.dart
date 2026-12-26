@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_core/isn_core.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/shell/workbench_controller.dart';
+import 'package:isn_workbench/study/coordinate_query.dart';
 import 'package:isn_workbench/study/reading_notation.dart';
 import 'package:isn_workbench/trail/storage/trail_storage.dart';
 import 'package:isn_workbench/trail/trail_store.dart';
@@ -64,11 +65,21 @@ final class _NativeJourneyEngine implements StudyEngine {
     final source = '${model.source}\n${view.source}';
     final args = {'source': source, 'at': coordinate.key};
     final reading = _decode(
-      await core.respond(jsonEncode({...args, 'query': 'height'})),
+      await core.respond(
+        jsonEncode({
+          ...args,
+          'query': coordinateQuery('height({coordinate})', coordinate.key),
+        }),
+      ),
       'isn_json',
     );
     final scene = _decode(
-      await core.scene(jsonEncode({...args, 'query': view.query})),
+      await core.scene(
+        jsonEncode({
+          ...args,
+          'query': coordinateQuery(view.query, coordinate.key),
+        }),
+      ),
       'visn_scene',
     );
     final value = (reading['reading'] as _Json)['value'] as _Json;

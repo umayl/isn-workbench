@@ -2,39 +2,43 @@ import '../contracts/workbench.dart';
 
 const fallingBallSource = '''g: 9.8
 
-height() {
-    [0ₜ ⇒ 1ₜ] : 4.9 - g·t²/2,
-    [1ₜ ⇒ 3ₜ] : bounce(1ₜ, 4.9),
+height(position) {
+    [0ₜ ⇒ 1ₜ] : 4.9 - g·position²/2,
+    [1ₜ ⇒ 3ₜ] : bounce(1ₜ, 4.9, position),
     [3ₜ] : 0,
 }
 
-bounce(xₜ, v) {
-    [xₜ ⇒ xₜ + (2·v/g)ₜ] : v·(t - x) - g·(t - x)²/2,
-    [xₜ + (2·v/g)ₜ ⇒] : bounce(xₜ + (2·v/g)ₜ, v/2),
+bounce(xₜ, v, position) {
+    [xₜ ⇒ xₜ + (2·v/g)ₜ] : v·(position - x) - g·(position - x)²/2,
+    [xₜ + (2·v/g)ₜ ⇒] : bounce(xₜ + (2·v/g)ₜ, v/2, position),
 }
 
-seen() {
-    [0ₜ ⇒ 1.5ₜ] : height(t),
-    [2ₜ ⇒ 3ₜ] : height(t),
+seen(position) {
+    [0ₜ ⇒ 1.5ₜ] : height(position),
+    [2ₜ ⇒ 3ₜ] : height(position),
 }
 ''';
 
 const orbitView = (
   id: 'orbit',
   label: 'View: ◠ Orbit',
-  query: 'orbit(height, orbit_radius)',
+  query: 'orbit(orbit_radius, {coordinate})',
   source: '''
 orbit_pi: 3.141592653589793
 orbit_radius: 12
 orbit_lane: 2
-orbit_angle: orbit_pi/8 + (3·orbit_pi/4)·t/3
-orbit_floor() { [⇒] : 0, }
-
-orbit(f, r) {
+orbit(r, position) {
     [⇒] : {
         mark: dot,
-        x: -(r + f(t))·cos(orbit_angle),
-        y: (r + f(t))·sin(orbit_angle),
+        x: -(r + height(position))·cos(orbit_pi/8 + (3·orbit_pi/4)·position/3),
+        y: (r + height(position))·sin(orbit_pi/8 + (3·orbit_pi/4)·position/3),
+    },
+}
+orbit_floor_view(r, position) {
+    [⇒] : {
+        mark: dot,
+        x: -r·cos(orbit_pi/8 + (3·orbit_pi/4)·position/3),
+        y: r·sin(orbit_pi/8 + (3·orbit_pi/4)·position/3),
     },
 }
 ''',
@@ -46,15 +50,20 @@ orbit(f, r) {
 const lanesView = (
   id: 'lanes',
   label: 'View: Lanes',
-  query: 'lanes(height, 0)',
+  query: 'lanes(0, {coordinate})',
   source: '''
-lanes_floor() { [⇒] : 0, }
-
-lanes(f, offset) {
+lanes(offset, position) {
     [⇒] : {
         mark: dot,
-        x: t,
-        y: f(t) + offset,
+        x: position,
+        y: height(position) + offset,
+    },
+}
+lanes_floor_view(offset, position) {
+    [⇒] : {
+        mark: dot,
+        x: position,
+        y: offset,
     },
 }
 ''',

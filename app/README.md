@@ -22,6 +22,17 @@ moves by 0.01 second instead. Right-click, long-press, or use the labelled
 view menu to preview Orbit or Lanes. Selecting a view, or choosing **Use for
 this study** from a preview, commits it without editing the model.
 
+The bundled model passes its position explicitly. `t` is an ordinary ISN name,
+not an implicit coordinate. A workbench query may explicitly use
+`{coordinate}` to insert the exact coordinate key as an argument; the core's
+read coordinate is still sent independently. Streams with inputs are read by
+the study engine only when a query for them is configured. User-authored
+sources and queries are not otherwise rewritten.
+Site-generated Lanes and Orbit looks use the snapshot's complete reading query,
+including any fixed inputs or anchor, rather than guessing its arguments.
+History replay takes the selected stream's explicit query and retains it
+separately from the read coordinate.
+
 ## Run in Chrome
 
 From the repository root, using Flutter 3.47.8, Chrome, and stable Rust with
@@ -81,7 +92,7 @@ For `flutter test`, first run `dart run tool\build_bridge.dart native` from
 CI builds the bridges and runs app analysis, widget tests, browser journeys,
 viewport checks, and the site handoff on Linux against the pinned revisions;
 this does not test uncommitted ISN changes.
-The view registry has its own VISN revision, separate from the bridge's. Set
+The view registry uses the bridge's pinned VISN revision. Set
 `VISN_CHECKOUT` to a VISN checkout to verify the registry fixtures against that
 revision's Git objects; CI performs this check.
 With a web build served on port 8483 and a test Chrome instance listening

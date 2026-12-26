@@ -42,7 +42,7 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 [[package]]
 name = "isn"
 version = "0.1.0"
-source = "git+https://github.com/umayl/isn?rev=fe6c7b3429b045fc84d68c23d5746e315f50cb98#fe6c7b3429b045fc84d68c23d5746e315f50cb98"
+source = "git+https://github.com/umayl/isn?rev=5cd2337a72915479660ab7ee6fb48df800a2efd6#5cd2337a72915479660ab7ee6fb48df800a2efd6"
 dependencies = [
  "num-bigint",
  "num-integer",
@@ -238,9 +238,10 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 [[package]]
 name = "visn"
 version = "0.1.0"
-source = "git+https://github.com/umayl/visn?rev=7b0df5fb556cf39f634d606e55d32c19b9f7f4fb#7b0df5fb556cf39f634d606e55d32c19b9f7f4fb"
+source = "git+https://github.com/umayl/visn?rev=788566352585ac8fd4ebb68bbd5e205b2a7aa1a1#788566352585ac8fd4ebb68bbd5e205b2a7aa1a1"
 dependencies = [
  "isn",
+ "num-rational",
  "serde",
  "serde_json",
 ]

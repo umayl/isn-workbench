@@ -35,9 +35,6 @@ enum NameRole {
   /// A name followed by arguments: `cos(…)`.
   call,
 
-  /// `t` or `progress`.
-  reserved,
-
   /// Any other use of a name.
   reference,
 }
@@ -221,13 +218,10 @@ List<IsnToken> _roles(String source, List<IsnToken> tokens) {
         if (inputs == depth) inputs = null;
         depth = depth > 0 ? depth - 1 : 0;
       case TokenKind.name:
-        final word = token.of(source);
         final next = at(k + 1);
         final previous = at(k - 1);
         NameRole role;
-        if (word == 't' || word == 'progress') {
-          role = NameRole.reserved;
-        } else if (inputs != null && inputs == depth) {
+        if (inputs != null && inputs == depth) {
           role = NameRole.parameter;
         } else if (depth == 0 &&
             (next?.kind == TokenKind.colon ||

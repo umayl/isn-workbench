@@ -10,8 +10,8 @@ import 'support/locations.dart';
 
 /// README III.D.2's `count`, read at [at]: it reads `at + 1`, so every answer names its request.
 String count(int at) => jsonEncode({
-  'source': 'count() {\n    [⇒] : 0,\n    [0ₜ ⇒] : count(t - 1ₜ) + 1,\n}\n',
-  'query': 'count',
+  'source': 'count(xₜ) {\n    [xₜ] : 1,\n    [xₜ + 1ₜ ⇒] : count(xₜ + 1ₜ) + 1,\n}\n',
+  'query': 'count(0ₜ)',
   'at': '$at',
 });
 

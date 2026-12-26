@@ -7,6 +7,7 @@ import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/intake/intake_issue.dart';
 import 'package:isn_workbench/intake/intake_service.dart';
 import 'package:isn_workbench/intake/layers.dart';
+import 'package:isn_workbench/study/coordinate_query.dart';
 
 /// The real native core, built by `dart run tool\build_bridge.dart native` in packages\isn_core.
 Future<IsnCore> openNativeCore() async {
@@ -27,9 +28,10 @@ Future<IsnCore> openNativeCore() async {
 /// Reads every input-free stream of the study's own source through the composed layers, so
 /// tests see the real core's readings of imports.
 final class LayeredTestEngine implements StudyEngine {
-  LayeredTestEngine(this.respond);
+  LayeredTestEngine(this.respond, {this.queries = const {}});
 
   final CoreRespond respond;
+  final Map<String, String> queries;
 
   @override
   Future<DraftCheck> validate(ModelRevision base, Draft draft) =>
@@ -42,18 +44,21 @@ final class LayeredTestEngine implements StudyEngine {
     final own = program.streams[studyDocument(model)]!;
     final readings = <String, ReadingValue>{};
     for (final stream in own) {
-      if (stream.params.isNotEmpty) continue;
-      final json =
-          jsonDecode(
-                await respond(
-                  jsonEncode({
-                    'source': program.source,
-                    'query': stream.name,
-                    'at': request.context.coordinate.key,
-                  }),
-                ),
-              )
-              as Map<String, dynamic>;
+      if (stream.params.isNotEmpty && !queries.containsKey(stream.name)) {
+        continue;
+      }
+      final json = jsonDecode(
+        await respond(
+          jsonEncode({
+            'source': program.source,
+            'query': coordinateQuery(
+              queries[stream.name] ?? stream.name,
+              request.context.coordinate.key,
+            ),
+            'at': request.context.coordinate.key,
+          }),
+        ),
+      ) as Map<String, dynamic>;
       final reading = json['reading'] as Map<String, dynamic>?;
       final value = reading?['value'] as Map<String, dynamic>?;
       final from = reading?['from'] as Map<String, dynamic>?;

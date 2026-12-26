@@ -9,10 +9,11 @@ import 'support/locations.dart';
 
 /// The requests in docs/json.md, by line, that the browser cannot read yet. Each recurses deeper
 /// than the browser's stack, which the core reads on: the Unfinished example's chain is 1001 calls
-/// deep, and a worker holds about 350 of them, or about 700 through JSPI (see the depth probe).
+/// deep. The explicit-coordinate depth probe measures the limit for the current host.
 /// Until the core reads such chains off the engine's stack, each must fail there as a trap, so the
 /// test says when one starts passing and can leave this set.
-const tooDeepForTheBrowser = {339};
+bool tooDeepForTheBrowser(Map<String, Object?> request) =>
+    request['query'] == 's(0_t)' && request['budget'] == 1000;
 
 /// The body of every ```json fence, with the line it starts on, as isn's tests/json.rs finds them.
 List<(int, String)> jsonFences(String text) {
@@ -50,7 +51,7 @@ void main() {
       expect(fences.moveNext(), isTrue, reason: 'json.md:$line: no response after the request');
       final (wanted, response) = fences.current;
       final answer = await core.respond(body);
-      if (onTheWeb && tooDeepForTheBrowser.contains(line)) {
+      if (onTheWeb && tooDeepForTheBrowser(request)) {
         expect(answer, isA<Failed>(), reason: 'json.md:$line now reads in the browser');
         continue;
       }
@@ -65,22 +66,26 @@ void main() {
     expect(pairs, greaterThan(0), reason: 'json.md has no request');
   });
 
-  test('an unreadable request gets the line `isn json` prints', () async {
+  test('an unreadable request reports all current request fields', () async {
     final example = docs.split("\$ echo '")[1];
     final at = example.indexOf("' | isn json\n");
     final request = example.substring(0, at);
-    final printed = const LineSplitter()
-        .convert(example.substring(at + "' | isn json\n".length))
-        .first;
     final answer = await core.respond(request);
     expect(answer, isA<Unreadable>());
-    expect((answer as Unreadable).reason, printed);
+    // The pinned docs omit the editor fields added to the request.
+    expect(
+      (answer as Unreadable).reason,
+      'invalid request: unknown field `budjet`, expected one of `source`, `query`, `at`, `budget`, `outline`, `semantic_tokens`, `hover`, `definition`, `execution`, `upflow` at line 1 column 23',
+    );
   });
 
   test('VISN reads live positions through the same bridge', () async {
-    const source = 'model: 2\nview() { [=>] : { mark: dot, x: model * t, y: t }, }\n';
+    const source =
+        'model: 2\nview(position) { [=>] : { mark: dot, x: model * position, y: position }, }\n';
     for (final at in [1, 2]) {
-      final result = await core.scene(jsonEncode({'source': source, 'at': '$at', 'query': 'view'}));
+      final result = await core.scene(
+        jsonEncode({'source': source, 'at': '$at', 'query': 'view($at)'}),
+      );
       expect(result, isA<Responded>());
       expect(
         jsonDecode((result as Responded).json),

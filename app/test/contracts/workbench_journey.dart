@@ -4,13 +4,14 @@ import 'package:isn_workbench/contracts/workbench.dart';
 const _zero = (key: '0', display: '0', number: 0.0);
 const _two = (key: '2', display: '2', number: 2.0);
 
-String _model(int height) => 'height() {\n\t[0ₜ ⇒ 5ₜ] : $height - t,\n}\n\n';
+String _model(int height) =>
+    'height(position) {\n\t[0ₜ ⇒ 5ₜ] : $height - position,\n}\n\n';
 
 const _view = (
   id: 'lanes',
   label: 'View: Lanes',
-  source: 'lanes() {\n  [⇒] : { mark: dot, x: t, y: height(t) },\n}\n',
-  query: 'lanes()',
+  source: 'lanes(position) {\n  [⇒] : { mark: dot, x: position, y: height(position) },\n}\n',
+  query: 'lanes({coordinate})',
   origin: null,
   spread: null,
   acceptedBindings: null,
@@ -47,7 +48,7 @@ void workbenchJourney(
       expect(first.trail.nodes[first.trail.cursor]!.parent, root);
       _expectFrame(session, at: _zero, height: 12);
 
-      final invalid = firstEdit.replaceFirst('12 - t', '12 - ');
+      final invalid = firstEdit.replaceFirst('12 - position', '12 - ');
       await session.dispatch(EditSource(invalid));
       expect(session.state.draft.source, invalid);
       expect(sourceErrors(session.state.draft), isNotEmpty);

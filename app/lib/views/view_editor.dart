@@ -38,7 +38,8 @@ ViewState editedView(ViewState view, String source) {
 /// Where [view]'s text comes from, said plainly.
 String viewOrigin(ViewState view) {
   if (baseOf(view) case final base?) {
-    return 'A copy of VISN ${base.path} @ ${visnRevision.substring(0, 7)}';
+    final origin = isAdaptedLook(view) ? 'Adapted from' : 'A copy of';
+    return '$origin VISN ${base.path} @ ${visnRevision.substring(0, 7)}';
   }
   return switch (view.origin?.source) {
     PinnedRepositoryFile(

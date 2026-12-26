@@ -19,23 +19,24 @@ const _newer = 'fedcba9876543210fedcba9876543210fedcba98';
 
 const _solvers = '''
 euler(f, y, h, aₜ) {
-    [aₜ ⇒ aₜ + hₜ] : y + f(yₜ)·(t - a),
-    [aₜ + hₜ ⇒] : euler(f, y + f(yₜ)·h, h, aₜ + hₜ),
+    [aₜ ⇒ aₜ + hₜ] : y + f(y)·(position - a),
+    [aₜ + hₜ ⇒] : euler(f, y + f(y)·h, h, aₜ + hₜ),
 }
 ''';
 
 const _midpoint = '''
 midpoint(f, y, h, aₜ) {
-    [aₜ ⇒ aₜ + hₜ] : y + f((y + f(yₜ)·(t - a)/2)ₜ)·(t - a),
-    [aₜ + hₜ ⇒] : midpoint(f, y + f((y + f(yₜ)·h/2)ₜ)·h, h, aₜ + hₜ),
+    [aₜ ⇒ aₜ + hₜ] : y + f(y + f(y)·(position - a)/2)·(position - a),
+    [aₜ + hₜ ⇒] : midpoint(f, y + f(y + f(y)·h/2)·h, h, aₜ + hₜ),
 }
 ''';
 
 const _study = '''
-decay() {
-    [⇒] : -t/2,
+decay(value) {
+    [⇒] : -value/2,
 }
 
+position: 1
 level: euler(decay, 1, 1/4, 0ₜ)
 ''';
 
@@ -62,15 +63,16 @@ void main() {
     test(
       'a later layer wins only where it covers, and the clash is warned',
       () async {
-        const library = 'height() {\n    [0ₜ ⇒ 5ₜ] : 10 - t,\n}\nr: 10\n';
-        const project = 'height() {\n    [2ₜ ⇒ 3ₜ] : 0,\n}\n';
+        const library =
+            'height(position) {\n    [0ₜ ⇒ 5ₜ] : 10 - position,\n}\nr: 10\n';
+        const project = 'height(position) {\n    [2ₜ ⇒ 3ₜ] : 0,\n}\n';
         final program = await LayeredProgram.compose(respond, [
           (document: 'o/lib/h.isn@$_sha', source: library),
           (document: 'study:1', source: project),
         ]);
-        expect(await _read(respond, program.source, 'height', '1'), '9');
-        expect(await _read(respond, program.source, 'height', '5/2'), '0');
-        expect(await _read(respond, program.source, 'height', '4'), '6');
+        expect(await _read(respond, program.source, 'height(1)', '1'), '9');
+        expect(await _read(respond, program.source, 'height(5/2)', '5/2'), '0');
+        expect(await _read(respond, program.source, 'height(4)', '4'), '6');
         expect(await _read(respond, program.source, 'r', '0'), '10');
 
         final diagnostics = await program.check(respond);
@@ -210,7 +212,7 @@ void main() {
     test(
       'a local file keeps an exact read-only copy and clashes are warned',
       () async {
-        const content = 'decay() {\n    [0ₜ ⇒ 1ₜ] : 0,\n}\n';
+        const content = 'decay(value) {\n    [0ₜ ⇒ 1ₜ] : 0,\n}\n';
         final preview = await service.previewImport((
           destination: ImportDestination.data,
           repositoryLink: null,
@@ -224,7 +226,10 @@ void main() {
         final clash = preview.diagnostics.firstWhere(
           (d) => d.code == 'layer-overridden',
         );
-        expect(clash.range?.document, 'local:decay.isn#${contentIdOf(content)}');
+        expect(
+          clash.range?.document,
+          'local:decay.isn#${contentIdOf(content)}',
+        );
       },
     );
 
@@ -403,50 +408,58 @@ void main() {
       await expectLater(
         preview('rk4'),
         throwsA(
-          _issue(IntakeProblem.wrongKind).having(
-            (i) => i.message,
-            'message',
-            contains('`midpoint`'),
-          ),
+          _issue(IntakeProblem.wrongKind)
+              .having((i) => i.message, 'message', contains('`midpoint`')),
         ),
       );
     });
 
-    test('written inputs carry over by name, and nothing is defaulted', () async {
-      const local =
-          'decay() {\n    [⇒] : -t/2,\n}\nstep(f, y, aₜ) {\n    [aₜ ⇒] : y,\n}\n'
-          'level: step(decay, 1, 0ₜ)\n';
-      final on = contextOf(local, imports: context.model.imports);
-      final start = local.indexOf('step(decay');
-      final at = (document: 'study:1', start: start, end: local.length - 1);
-      await expectLater(
-        preview('midpoint', on: on, at: at),
-        throwsA(
-          _issue(IntakeProblem.missingArgument).having(
-            (i) => i.message,
-            'message',
-            contains('`h`'),
+    test(
+      'written inputs carry over by name, and nothing is defaulted',
+      () async {
+        const local =
+            'decay(value) {\n    [⇒] : -value/2,\n}\nstep(f, y, aₜ) {\n    [aₜ ⇒] : y,\n}\n'
+            'level: step(decay, 1, 0ₜ)\n';
+        final on = contextOf(local, imports: context.model.imports);
+        final start = local.indexOf('step(decay');
+        final at = (document: 'study:1', start: start, end: local.length - 1);
+        await expectLater(
+          preview('midpoint', on: on, at: at),
+          throwsA(
+            _issue(IntakeProblem.missingArgument)
+                .having((i) => i.message, 'message', contains('`h`')),
           ),
-        ),
-      );
-      final swapped = await preview('midpoint', on: on, at: at, arguments: {'h': '1/4'});
-      expect(swapped.proposedSource, endsWith('level: midpoint(decay, 1, 1/4, 0ₜ)\n'));
-    });
-
-    test('a written input the new solver has no place for is refused', () async {
-      const local =
-          'decay() {\n    [⇒] : -t/2,\n}\njump(f, y, k, h, aₜ) {\n    [aₜ ⇒] : y,\n}\n'
-          'level: jump(decay, 1, 2, 1/4, 0ₜ)\n';
-      final start = local.indexOf('jump(decay');
-      await expectLater(
-        preview(
+        );
+        final swapped = await preview(
           'midpoint',
-          on: contextOf(local, imports: context.model.imports),
-          at: (document: 'study:1', start: start, end: local.length - 1),
-        ),
-        throwsA(_issue(IntakeProblem.wrongKind)),
-      );
-    });
+          on: on,
+          at: at,
+          arguments: {'h': '1/4'},
+        );
+        expect(
+          swapped.proposedSource,
+          endsWith('level: midpoint(decay, 1, 1/4, 0ₜ)\n'),
+        );
+      },
+    );
+
+    test(
+      'a written input the new solver has no place for is refused',
+      () async {
+        const local =
+            'decay(value) {\n    [⇒] : -value/2,\n}\njump(f, y, k, h, aₜ) {\n    [aₜ ⇒] : y,\n}\n'
+            'level: jump(decay, 1, 2, 1/4, 0ₜ)\n';
+        final start = local.indexOf('jump(decay');
+        await expectLater(
+          preview(
+            'midpoint',
+            on: contextOf(local, imports: context.model.imports),
+            at: (document: 'study:1', start: start, end: local.length - 1),
+          ),
+          throwsA(_issue(IntakeProblem.wrongKind)),
+        );
+      },
+    );
 
     test('without a stream, only the callee\'s own name is taken', () async {
       // The call names `euler`, which midpoint.isn does not define.
@@ -467,11 +480,14 @@ void main() {
   });
 
   group('Orbit offers (§73 Q1)', () {
-    const source = 'height() {\n    [0ₜ ⇒ 5ₜ] : 10 - t,\n}\n';
+    const source = 'height(position) {\n    [0ₜ ⇒ 5ₜ] : 10 - position,\n}\n';
 
     test('offer turn from the scope extent and r from what was seen', () async {
       final context = contextOf(source, at: '0');
-      final engine = LayeredTestEngine(respond);
+      final engine = LayeredTestEngine(
+        respond,
+        queries: const {'height': 'height({coordinate})'},
+      );
       final seen = [
         for (final at in ['0', '5/2'])
           await engine.read((ticket: 1, context: contextOf(source, at: at))),
@@ -533,8 +549,8 @@ void main() {
       'the service offers only the names the Orbit view uses and nothing binds',
       () async {
         const orbit =
-            'orbit(f) {\n    [⇒] : { mark: dot, x: (r + f(t))·cos(turn·t), '
-            'y: (r + f(t))·sin(turn·t) },\n}\n';
+            'orbit(f, position) {\n    [⇒] : { mark: dot, x: (r + f(position))·cos(turn·position), '
+            'y: (r + f(position))·sin(turn·position) },\n}\n';
         final service = CoreIntakeService(
           respond: respond,
           engine: LayeredTestEngine(respond),
@@ -560,7 +576,7 @@ void main() {
               id: 'orbit',
               label: 'View: ◠ Orbit',
               source: orbit,
-              query: 'orbit(height)',
+              query: 'orbit(height, {coordinate})',
               origin: null,
               spread: null,
               acceptedBindings: null,

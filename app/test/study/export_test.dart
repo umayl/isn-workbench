@@ -7,14 +7,14 @@ import 'package:isn_workbench/study.dart';
 import 'support.dart';
 
 const _source =
-    'height() {\n    [0ₜ ⇒ 5ₜ] : 10 - t,\n}\n\n'
+    'height(position) {\n    [0ₜ ⇒ 5ₜ] : 10 - position,\n}\n\n'
     'third: 1/3\n';
 
 const _view = (
   id: 'drop',
   label: 'View: Drop',
-  source: 'drop() {\n    [⇒] : { mark: dot, x: t, y: height(t) },\n}\n',
-  query: 'drop',
+  source: 'drop(position) {\n    [⇒] : { mark: dot, x: position, y: height(position) },\n}\n',
+  query: 'drop({coordinate})',
   origin: null,
   acceptedBindings: null,
   spread: null,
@@ -78,7 +78,10 @@ void main() {
   group('exports read by the core', () {
     late IsnStudyEngine engine;
     setUp(() async {
-      engine = await IsnStudyEngine.open(module: nativeBridge());
+      engine = await IsnStudyEngine.open(
+        module: nativeBridge(),
+        queries: const {'height': 'height({coordinate})'},
+      );
     });
     tearDown(() => engine.close());
 

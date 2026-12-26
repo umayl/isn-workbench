@@ -22,8 +22,8 @@ typedef Example = ({Map<String, Object> Function(int n) request, String kind});
 final examples = <String, Example>{
   'III.D.2 count, read at n': (
     request: (n) => {
-      'source': 'count() {\n    [⇒] : 0,\n    [0ₜ ⇒] : count(t - 1ₜ) + 1,\n}\n',
-      'query': 'count',
+      'source': 'count(xₜ) {\n    [xₜ] : 1,\n    [xₜ + 1ₜ ⇒] : count(xₜ + 1ₜ) + 1,\n}\n',
+      'query': 'count(0ₜ)',
       'at': '$n',
     },
     kind: 'value',
@@ -49,9 +49,9 @@ final examples = <String, Example>{
   'III.D.4 ping with its base, read at -n, no budget': (
     request: (n) => {
       'source':
-          'ping() {\n    [⇒] : pong(t + 1ₜ),\n    [10ₜ ⇒] : done,\n}\n\n'
-          'pong() {\n    [⇒] : ping(t + 1ₜ),\n}\n',
-      'query': 'ping',
+          'ping(aₜ) {\n    [⇒] : pong(aₜ - 1ₜ),\n    [aₜ + 10ₜ ⇒] : done,\n}\n\n'
+          'pong(aₜ) {\n    [⇒] : ping(aₜ - 1ₜ),\n}\n',
+      'query': 'ping(0ₜ)',
       'at': '-$n',
     },
     kind: 'value',
@@ -61,10 +61,10 @@ final examples = <String, Example>{
       final whole = BigInt.two.pow(n);
       return {
         'source':
-            'g: 9.8\n\ndrop() {\n    [0ₜ ⇒ 1ₜ] : 4.9 - g·t²/2,\n    [1ₜ ⇒] : bounce(1ₜ, 4.9),\n'
-            '    [3ₜ ⇒] : 0,\n}\n\nbounce(xₜ, v) {\n    [xₜ ⇒ xₜ + (2·v/g)ₜ] : v·(t - x) - g·(t - x)²/2,\n'
-            '    [xₜ + (2·v/g)ₜ ⇒] : bounce(xₜ + (2·v/g)ₜ, v/2),\n}\n',
-        'query': 'drop',
+            'g: 9.8\n\ndrop(position) {\n    [0ₜ ⇒ 1ₜ] : 4.9 - g·position²/2,\n    [1ₜ ⇒] : bounce(1ₜ, 4.9, position),\n'
+            '    [3ₜ ⇒] : 0,\n}\n\nbounce(xₜ, v, position) {\n    [xₜ ⇒ xₜ + (2·v/g)ₜ] : v·(position - x) - g·(position - x)²/2,\n'
+            '    [xₜ + (2·v/g)ₜ ⇒] : bounce(xₜ + (2·v/g)ₜ, v/2, position),\n}\n',
+        'query': 'drop((${BigInt.from(3) * whole - BigInt.one}/$whole))',
         'at': '${BigInt.from(3) * whole - BigInt.one}/$whole',
       };
     },
@@ -111,6 +111,10 @@ void main() {
       var failed = 1;
       while (await answers(failed)) {
         answered = failed;
+        if (failed >= 2048) {
+          print('$name: at least $answered answers; probe limit reached');
+          return;
+        }
         failed *= 2;
       }
       while (failed - answered > 1) {

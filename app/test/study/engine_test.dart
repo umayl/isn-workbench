@@ -5,14 +5,14 @@ import 'package:isn_workbench/study.dart';
 import 'support.dart';
 
 const _ball =
-    'height() {\n    [0ₜ ⇒ 5ₜ] : 10 - t,\n}\n\n'
+    'height(position) {\n    [0ₜ ⇒ 5ₜ] : 10 - position,\n}\n\n'
     'r: 10\nπ: 3.141592653589793\nturn: 2·π/5\n';
 
 const _dropView = (
   id: 'drop',
   label: 'View: Drop',
-  source: 'drop() {\n    [⇒] : { mark: dot, x: t, y: height(t) },\n}\n',
-  query: 'drop',
+  source: 'drop(position) {\n    [⇒] : { mark: dot, x: position, y: height(position) },\n}\n',
+  query: 'drop({coordinate})',
   origin: null,
   spread: null,
   acceptedBindings: null,
@@ -43,9 +43,54 @@ void main() {
   late IsnStudyEngine engine;
 
   setUp(() async {
-    engine = await IsnStudyEngine.open(module: nativeBridge());
+    engine = await IsnStudyEngine.open(
+      module: nativeBridge(),
+      queries: const {'height': 'height({coordinate})', 'count': 'count(0ₜ)'},
+    );
   });
   tearDown(() => engine.close());
+
+  test(
+    'explicit inputs stay independent of the exact read coordinate',
+    () async {
+      final configured = await IsnStudyEngine.open(
+        module: nativeBridge(),
+        queries: const {
+          'sample': 'sample(1ₜ, 9)',
+          'atValue': 'atValue({coordinate})',
+        },
+      );
+      addTearDown(configured.close);
+      final model = _model('''
+sample(startₜ, value) {
+    [startₜ ⇒] : value + start,
+}
+atValue(value) { [⇒] : value, }
+ordinary() { [⇒] : t, }
+unconfigured(value) { [⇒] : value, }
+counter(startₜ) {
+    [startₜ ⇒ startₜ + 1ₜ] : 0,
+    [startₜ + 1ₜ ⇒] : counter(startₜ + 1ₜ) + 1,
+}
+fromZero() { [⇒] : counter(0ₜ), }
+fromOne() { [⇒] : counter(1ₜ), }
+''');
+      final before = await configured.read(_request(1, model, at: '2/3'));
+      expect(before.readings['sample']!.kind, ReadingKind.gap);
+      expect(before.readings['atValue']!.key, '2/3');
+      expect(before.readings['ordinary']!.display, 't');
+      expect(before.readings, isNot(contains('unconfigured')));
+      final boundary = await configured.read(_request(2, model, at: '1'));
+      expect(boundary.readings['sample']!.key, '10');
+      expect(boundary.readings['fromZero']!.key, '1');
+      expect(boundary.readings['fromOne']!.key, '0');
+      final after = await configured.read(_request(3, model, at: '7/3'));
+      expect(after.readings['sample']!.key, '10');
+      expect(after.readings['atValue']!.key, '7/3');
+      expect(after.readings['fromZero']!.key, '2');
+      expect(after.readings['fromOne']!.key, '1');
+    },
+  );
 
   test('reads every model stream, with the line that supplied it', () async {
     final model = _model(_ball);
@@ -60,7 +105,7 @@ void main() {
     expect(height.kind, ReadingKind.value);
     expect(height.display, '8');
     expect(height.exact, isTrue);
-    expect(_text(height.from!, documents), '[0ₜ ⇒ 5ₜ] : 10 - t');
+    expect(_text(height.from!, documents), '[0ₜ ⇒ 5ₜ] : 10 - position');
     expect(_text(frame.readings['r']!.from!, documents), 'r: 10');
     expect(frame.diagnostics, isEmpty);
 
@@ -74,7 +119,10 @@ void main() {
     expect(dot.provenance.dependencies, isNull);
     expect(_text(dot.provenance.mark!, documents), 'mark: dot');
     expect(dot.provenance.channels.keys, unorderedEquals(['x', 'y']));
-    expect(_text(dot.provenance.channels['y']!, documents), 'y: height(t)');
+    expect(
+      _text(dot.provenance.channels['y']!, documents),
+      'y: height(position)',
+    );
   });
 
   test('a gap is a reading, and an absent position stays absent', () async {
@@ -95,9 +143,9 @@ void main() {
       id: 'orbit',
       label: 'View: Orbit',
       source:
-          'orbit() {\n    [⇒] : { mark: dot, x: radius·cos(turn·t), '
-          'y: level(t) },\n}\n',
-      query: 'orbit',
+          'orbit(position) {\n    [⇒] : { mark: dot, x: radius·cos(turn·position), '
+          'y: level() },\n}\n',
+      query: 'orbit({coordinate})',
       origin: null,
       spread: null,
       acceptedBindings: null,
@@ -129,7 +177,7 @@ void main() {
   test(
     'inputs and accepted bindings are read from their own documents',
     () async {
-      const source = 'height() {\n    [0ₜ ⇒ 5ₜ] : 10 - t,\n}\n';
+      const source = 'height(position) {\n    [0ₜ ⇒ 5ₜ] : 10 - position,\n}\n';
       const offer = (
         id: 'offer-1',
         revision: 1,
@@ -146,8 +194,8 @@ void main() {
       const view = (
         id: 'orbit',
         label: 'View: Orbit',
-        source: 'orbit() {\n    [⇒] : { mark: dot, x: (r + height(t))·cos(turn·t) },\n}\n',
-        query: 'orbit',
+        source: 'orbit(position) {\n    [⇒] : { mark: dot, x: (r + height(position))·cos(turn·position) },\n}\n',
+        query: 'orbit({coordinate})',
         origin: null,
         spread: null,
         acceptedBindings: offer,
@@ -184,7 +232,7 @@ void main() {
     final check = engine.validate(model, (
       base: 1,
       generation: 3,
-      source: _ball.replaceFirst('10 - t', '12 - t'),
+      source: _ball.replaceFirst('10 - position', '12 - position'),
       diagnostics: const [],
     ));
     expect((await read).readings['height']!.display, '8');
@@ -193,7 +241,7 @@ void main() {
 
   test('a broken draft is diagnosed at its exact span in the draft', () async {
     final model = _model(_ball);
-    final draft = _ball.replaceFirst('10 - t', '10 - ');
+    final draft = _ball.replaceFirst('10 - position', '10 - ');
     final check = await engine.validate(model, (
       base: 1,
       generation: 5,
@@ -210,7 +258,7 @@ void main() {
     // What changed, in the displayed revision's document.
     final changed = check.affected!.single;
     expect(changed.document, modelDocument(model));
-    expect(_ball.substring(changed.start, changed.end), 't');
+    expect(_ball.substring(changed.start, changed.end), 'position');
   });
 
   test('a newer check supersedes an older one', () async {
@@ -236,7 +284,7 @@ void main() {
   test('a clean draft is read as it is checked, so publishing it reads nothing new', () async {
     final model = _model(_ball);
     await engine.read(_request(1, model));
-    final draft = _ball.replaceFirst('10 - t', '12 - t');
+    final draft = _ball.replaceFirst('10 - position', '12 - position');
     await engine.validate(model, (
       base: 1,
       generation: 2,
@@ -259,7 +307,7 @@ void main() {
     await engine.validate(model, (
       base: 1,
       generation: 2,
-      source: _ball.replaceFirst('10 - t', '10 - '),
+      source: _ball.replaceFirst('10 - position', '10 - '),
       diagnostics: const [],
     ));
     await engine.speculation;
@@ -272,7 +320,7 @@ void main() {
       const library = (
         source: PinnedRepositoryFile('isn', 'lib', 'falls.isn', 'abc123'),
         destination: ImportDestination.library,
-        content: 'height() {\n    [0ₜ ⇒ 10ₜ] : 1,\n}\n',
+        content: 'height(position) {\n    [0ₜ ⇒ 10ₜ] : 1,\n}\n',
       );
       final model = (
         study: 's',
@@ -290,7 +338,7 @@ void main() {
       expect(early.readings['height']!.display, '8');
       expect(
         _text(early.readings['height']!.from!, documents),
-        '[0ₜ ⇒ 5ₜ] : 10 - t',
+        '[0ₜ ⇒ 5ₜ] : 10 - position',
       );
       final late = await engine.read(_request(2, model, at: '7'));
       expect(late.readings['height']!.display, '1');
@@ -310,7 +358,8 @@ void main() {
 
   test('the budget ends a read as unfinished, not as a value', () async {
     engine.budget = 100;
-    const source = 'count() {\n    [0ₜ ⇒] : count(t - 1ₜ) + 1,\n}\n';
+    const source =
+        'count(xₜ) {\n    [xₜ] : 0,\n    [xₜ + 1ₜ ⇒] : count(xₜ + 1ₜ) + 1,\n}\n';
     final frame = await engine.read(_request(1, _model(source), at: '100000'));
     expect(frame.readings['count']!.kind, ReadingKind.unfinished);
     expect(frame.readings['count']!.display, startsWith('unfinished'));

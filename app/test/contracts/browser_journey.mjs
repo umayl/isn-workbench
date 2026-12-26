@@ -13,6 +13,7 @@ const build = process.env.WORKBENCH_BUILD ?? path.join('build', 'web');
 const frames = process.env.WORKBENCH_SCREENSHOTS;
 const diagnostics = process.env.WORKBENCH_DIAGNOSTICS;
 const siteOnly = process.argv.includes('--site');
+const sitePositionOnly = process.argv.includes('--site-position');
 const viewportOnly = process.argv.includes('--viewports');
 const settingsOnly = process.argv.includes('--settings');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -226,15 +227,15 @@ async function captureFailure(error) {
 }
 
 function source(height) {
-  return `height() {
-    [0ₜ ⇒ 1ₜ] : ${height} - t,
-    [1ₜ ⇒ 3ₜ] : ${height} - t,
+  return `height(position) {
+    [0ₜ ⇒ 1ₜ] : ${height} - position,
+    [1ₜ ⇒ 3ₜ] : ${height} - position,
     [3ₜ] : ${height - 3},
 }
 
-seen() {
-    [0ₜ ⇒ 1.5ₜ] : height(t),
-    [2ₜ ⇒ 3ₜ] : height(t),
+seen(position) {
+    [0ₜ ⇒ 1.5ₜ] : height(position),
+    [2ₜ ⇒ 3ₜ] : height(position),
 }
 `;
 }
@@ -250,7 +251,7 @@ async function exerciseStudy() {
   await edit(source(12));
   await waitFor('height 9\\.75');
   await waitFor('^Step 2, Model edit: Edited source');
-  await edit(source(12).replace('12 - t', '12 - '));
+  await edit(source(12).replace('12 - position', '12 - '));
   await waitFor('Showing revision 2 · draft has [0-9]+ error');
   await waitFor('height 9\\.75');
   assert.equal(await evalPage(semanticRect, '^Step 3,'), null);
@@ -302,7 +303,7 @@ async function exerciseStudy() {
   console.log('Browser trail survived reload with both branches and the saved cursor.');
 }
 
-async function exerciseSite() {
+async function exerciseSite(positionInput = false) {
   const sha = '0123456789abcdef0123456789abcdef01234567';
   const snap = `/examples/snapshots/${sha}/fall.json`;
   const query = new URLSearchParams({
@@ -336,10 +337,15 @@ async function exerciseSite() {
       res.setHeader('Content-Type', contentTypes['.json']);
       res.end(JSON.stringify({
         version: 1, revision: sha, path: 'fall.isn', title: 'Site example',
-        source: 'signal: 2·factor\n', readingQuery: 'signal',
+        source: positionInput
+          ? 'signal(position) { [⇒] : 2·factor + position - position, }\n'
+          : 'signal: 2·factor\n',
+        readingQuery: positionInput ? 'signal({coordinate})' : 'signal',
         views: [{id: 'chart', label: 'View: Chart',
-          source: 'chart() { [⇒] : { mark: dot, x: t, y: signal }, }\n',
-          query: 'chart()'}],
+          source: positionInput
+            ? 'chart(position) { [⇒] : { mark: dot, x: position, y: signal(position) }, }\n'
+            : 'chart(position) { [⇒] : { mark: dot, x: position, y: signal }, }\n',
+          query: 'chart({coordinate})'}],
       }));
       return;
     }
@@ -375,9 +381,12 @@ async function exerciseSite() {
     }
     throw Error('The example did not restore exact t');
   };
+  const reading = positionInput
+    ? '^signal\\(\\{coordinate\\}\\) 6(?:\\s|$)'
+    : '^signal 6(?:\\s|$)';
   const returnToExample = async () => {
     await waitFor('\\bCoordinate 17/7\\b');
-    await waitFor('^signal 6(?:\\s|$)');
+    await waitFor(reading);
     await capture('05-linked-example');
     await click('^Study: Site example');
     await tab.navigate(() => click('^Return to example$'));
@@ -392,10 +401,22 @@ async function exerciseSite() {
     });
     assert.equal(anchor.target, '');
     await tab.navigate(() => clickAt(anchor.x, anchor.y));
+    if (positionInput) {
+      await waitFor(reading);
+      await click('^View: Chart ▾$');
+      await click('^View: Lanes$');
+      await waitFor('^View: Lanes ▾$');
+      await waitFor(reading);
+      await click('^View: Lanes ▾$');
+      await click('^View: Orbit$');
+      await waitFor('^View: Orbit ▾$');
+      await waitFor(reading);
+      console.log('Site explicit-input Lanes and Orbit selections passed.');
+    }
     await returnToExample();
     await expectExample(false);
     await tab.navigate(() => clickAt(anchor.x, anchor.y));
-    await waitFor('^signal 6(?:\\s|$)');
+    await waitFor(reading);
     await tab.navigate(() => evalPage(() => history.back()));
     await expectExample(false);
     await tab.navigate(() => tab.send('Page.navigate', {url: `${origin}/other/`}));
@@ -489,7 +510,7 @@ try {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
   if (settingsOnly) await exerciseSettingsShortcut();
-  else if (siteOnly) await exerciseSite();
+  else if (siteOnly || sitePositionOnly) await exerciseSite(sitePositionOnly);
   else if (viewportOnly) await exerciseViewports();
   else await exerciseStudy();
 } catch (error) {

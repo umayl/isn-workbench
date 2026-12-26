@@ -1,16 +1,18 @@
 /// The views a study can be drawn with: VISN's built-in Lanes and Orbit, written as looks, and
 /// any other view the study already has (authored in a site snapshot or imported).
 ///
-/// A look is a copy of a VISN view with its free names bound. The VISN text stays verbatim at the
-/// top of the copy, so every span the core reports inside it is a span of the pinned file; the
-/// bindings follow on lines of their own. A name the program already binds is left to the program,
-/// as VISN asks, and is not bound again.
+/// A look is a copy of a VISN view with its free names bound. Expression-based looks are
+/// explicitly marked adaptations, with their own non-conflicting bindings.
 library;
 
+import 'dart:convert';
+
 import '../contracts/workbench.dart';
+import '../editor/isn_lexer.dart';
+import '../study/composition.dart';
 
 /// The VISN commit the built-in views are copied from.
-const visnRevision = '859d62ace82bc7aaa50c3986b7b7e3fe7c234ef0';
+const visnRevision = '788566352585ac8fd4ebb68bbd5e205b2a7aa1a1';
 
 /// `views/lanes.isn` at [visnRevision], verbatim.
 const visnLanesSource = '''// Lanes: each stream on its own row along the axis.
@@ -18,11 +20,11 @@ const visnLanesSource = '''// Lanes: each stream on its own row along the axis.
 // `f` is a stream of the program, passed by name, and `row` is its place among the streams,
 // from 0. The first stream is on top and each row is `gap` below the one before, so a negative
 // `gap` reverses the order. `gap` is free: bind it in the program or in a copy of this view.
-lane(f, row) {
+lane(f, row, at) {
     [⇒] : {
         mark: dot,
-        x: t,
-        y: f(t) - row·gap,
+        x: at,
+        y: f() - row·gap,
     },
 }
 ''';
@@ -30,15 +32,15 @@ lane(f, row) {
 /// `views/orbit.isn` at [visnRevision], verbatim.
 const visnOrbitSource = '''// Orbit: the axis bent into a circle.
 //
-// `f` is a stream of the program, passed by name. The coordinate t is at the angle turn·t, in
-// radians, and a stream's value moves its mark out from the circle of radius `r`. Every stream is
-// drawn on the same circle. `r` and `turn` are free: bind them in the program or in a copy of
-// this view.
-orbit(f) {
+// `f` is a stream of the program, passed by name. The explicit `at` input is at the angle
+// turn·at, in radians, and a stream's value moves its mark out from the circle of radius `r`.
+// Every stream is drawn on the same circle. `r` and `turn` are free: bind them in the program or
+// in a copy of this view.
+orbit(f, at) {
     [⇒] : {
         mark: dot,
-        x: (r + f(t))·cos(turn·t),
-        y: (r + f(t))·sin(turn·t),
+        x: (r + f())·cos(turn·at),
+        y: (r + f())·sin(turn·at),
     },
 }
 ''';
@@ -62,7 +64,7 @@ final visnBuiltIns = <VisnBase>[
     name: 'Lanes',
     path: 'views/lanes.isn',
     source: visnLanesSource,
-    query: (stream) => 'lane($stream, 0)',
+    query: (stream) => 'lane($stream, 0, {coordinate})',
     freeNames: const {'gap': '1'},
   ),
   (
@@ -70,7 +72,7 @@ final visnBuiltIns = <VisnBase>[
     name: 'Orbit',
     path: 'views/orbit.isn',
     source: visnOrbitSource,
-    query: (stream) => 'orbit($stream)',
+    query: (stream) => 'orbit($stream, {coordinate})',
     freeNames: const {'r': '12', 'turn': '3.141592653589793/4'},
   ),
 ];
@@ -79,36 +81,147 @@ final visnBuiltIns = <VisnBase>[
 PinnedRepositoryFile visnFile(VisnBase base) =>
     PinnedRepositoryFile('umayl', 'visn', base.path, visnRevision);
 
-/// Whether [source] binds [name] at the start of a line, as a value or a stream.
-bool bindsName(String source, String name) =>
-    RegExp('^${RegExp.escape(name)}\\s*[:(]', multiLine: true).hasMatch(source);
+/// Whether [source] binds [name] at the top level, as a value or a stream.
+bool bindsName(String source, String name) => lex(
+  source,
+).any((token) => token.role == NameRole.definition && token.of(source) == name);
+
+bool _modelBindsName(ModelRevision model, String name) =>
+    model.inputs.containsKey(name) ||
+    Composition.programLayers(model).any((part) => bindsName(part.text, name));
 
 /// The look copying [base] for [stream] of [model]: VISN's text, then the bindings the program
-/// lacks.
-ViewState look(VisnBase base, ModelRevision model, String stream) {
+/// lacks. [readingQuery] explicitly supplies an expression for a generated
+/// adapter. [positionInput] explicitly passes the coordinate as one input.
+ViewState look(
+  VisnBase base,
+  ModelRevision model,
+  String stream, {
+  bool positionInput = false,
+  String? readingQuery,
+}) {
   final bindings = [
     for (final MapEntry(key: name, value: expression) in base.freeNames.entries)
-      if (!bindsName(model.source, name) && !model.inputs.containsKey(name))
-        '$name: $expression',
+      if (!_modelBindsName(model, name)) '$name: $expression',
   ];
+  final adapter = readingQuery == null
+      ? null
+      : _expressionAdapter(base, model, readingQuery);
   return (
-    id: '${base.id}:$stream',
+    id: '${base.id}:$stream${readingQuery == null ? '' : ':query:${base64Url.encode(utf8.encode(readingQuery))}'}',
     label: 'View: ${base.name}',
-    source: bindings.isEmpty
-        ? base.source
-        : '${base.source}\n${bindings.join('\n')}\n',
-    query: base.query(stream),
+    source: [
+      if (adapter == null) base.source else _adapterMarker(base),
+      if (adapter != null) adapter.source,
+      if (positionInput && adapter == null)
+        base.source
+            .replaceFirst(
+              base.id == 'lanes' ? 'lane(' : 'orbit(',
+              base.id == 'lanes' ? 'position_lane(' : 'position_orbit(',
+            )
+            .replaceAll('f()', 'f(at)'),
+      if (adapter == null && bindings.isNotEmpty) '${bindings.join('\n')}\n',
+    ].join('\n'),
+    query:
+        adapter?.query ??
+        (positionInput
+            ? base
+                  .query(stream)
+                  .replaceFirst(
+                    base.id == 'lanes' ? 'lane(' : 'orbit(',
+                    base.id == 'lanes' ? 'position_lane(' : 'position_orbit(',
+                  )
+            : base.query(stream)),
     origin: null,
     spread: null,
     acceptedBindings: null,
   );
 }
 
-/// The VISN view [view] copies, when it is one of the looks of [visnBuiltIns].
+({String source, String query}) _expressionAdapter(
+  VisnBase base,
+  ModelRevision model,
+  String readingQuery,
+) {
+  final used = <String>{};
+  for (final text in [
+    for (final part in [
+      ...Composition.programLayers(model),
+      ...Composition.inputParts(model),
+    ])
+      part.text,
+    base.source,
+    readingQuery,
+  ]) {
+    used.addAll(
+      lex(text)
+          .where((token) => token.kind == TokenKind.name)
+          .map((token) => token.of(text)),
+    );
+  }
+  String fresh(String stem) {
+    var name = stem;
+    for (var n = 1; used.contains(name); n++) {
+      name = '${stem}_$n';
+    }
+    used.add(name);
+    return name;
+  }
+
+  final function = fresh('workbench_${base.id}');
+  final position = fresh('workbench_position');
+  final row = fresh('workbench_row');
+  final oldFunction = base.id == 'lanes' ? 'lane' : 'orbit';
+  final renames = {oldFunction: function, 'at': position, 'row': row};
+  final localBindings = <String>[];
+  for (final entry in base.freeNames.entries) {
+    if (_modelBindsName(model, entry.key)) continue;
+    final name = fresh('workbench_${entry.key}');
+    renames[entry.key] = name;
+    localBindings.add('$name: ${entry.value}');
+  }
+  final renamed = StringBuffer();
+  for (final token in lex(base.source)) {
+    final text = token.of(base.source);
+    renamed.write(token.kind == TokenKind.name ? renames[text] ?? text : text);
+  }
+  final expression = readingQuery.replaceAll('{coordinate}', position);
+  final signature = base.id == 'lanes'
+      ? '$function(f, $row, $position)'
+      : '$function(f, $position)';
+  final replacement = base.id == 'lanes'
+      ? '$function($row, $position)'
+      : '$function($position)';
+  return (
+    source: [
+      renamed
+          .toString()
+          .replaceFirst(signature, replacement)
+          .replaceAll('f()', '(\n$expression\n)'),
+      if (localBindings.isNotEmpty) '${localBindings.join('\n')}\n',
+    ].join('\n'),
+    query: base.id == 'lanes'
+        ? '$function(0, {coordinate})'
+        : '$function({coordinate})',
+  );
+}
+
+String _adapterMarker(VisnBase base) =>
+    '// Adapted from VISN ${base.path} @ $visnRevision\n';
+
+/// Whether [view] is a generated expression-based VISN adaptation.
+bool isAdaptedLook(ViewState view) => visnBuiltIns.any(
+  (base) =>
+      view.id.startsWith('${base.id}:') &&
+      view.source.startsWith(_adapterMarker(base)),
+);
+
+/// The VISN view [view] copies or adapts, when it is one of [visnBuiltIns].
 VisnBase? baseOf(ViewState view) {
   for (final base in visnBuiltIns) {
     if (view.id.startsWith('${base.id}:') &&
-        view.source.startsWith(base.source)) {
+        (view.source.startsWith(base.source) ||
+            view.source.startsWith(_adapterMarker(base)))) {
       return base;
     }
   }
@@ -123,6 +236,8 @@ List<ViewState> availableViews({
   required String stream,
   Iterable<ViewState> authored = const [],
   ViewState? current,
+  bool positionInput = false,
+  String? readingQuery,
 }) {
   final seen = <String>{};
   final views = <ViewState>[];
@@ -131,7 +246,15 @@ List<ViewState> availableViews({
   }
 
   for (final base in visnBuiltIns) {
-    add(look(base, model, stream));
+    add(
+      look(
+        base,
+        model,
+        stream,
+        positionInput: positionInput,
+        readingQuery: readingQuery,
+      ),
+    );
   }
   authored.forEach(add);
   for (final artifact in model.imports) {

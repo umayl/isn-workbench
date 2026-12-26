@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/shell/workbench_controller.dart';
-import 'package:isn_workbench/trail/storage/trail_storage_io.dart';
+import 'package:isn_workbench/trail/storage/trail_storage.dart';
 import 'package:isn_workbench/trail/trail_codec.dart';
 import 'package:isn_workbench/trail/trail_graph.dart';
 import 'package:isn_workbench/trail/trail_store.dart';
@@ -15,7 +15,7 @@ void main() {
       return WorkbenchController.open(
         initial: initial,
         engine: FakeStudyEngine(),
-        trail: PersistentTrailStore(FileTrailStorage(scratch('journey'))),
+        trail: PersistentTrailStore(MemoryTrailStorage()),
         editPause: Duration.zero,
       );
     });
@@ -24,12 +24,12 @@ void main() {
   test(
     'the trail survives a restart, then Undo and branching go on from it',
     () async {
-      final dir = scratch('restart');
+      final storage = MemoryTrailStorage();
       const study = 'restart';
       var session = await WorkbenchController.open(
         initial: initialContext(study),
         engine: FakeStudyEngine(),
-        trail: PersistentTrailStore(FileTrailStorage(dir)),
+        trail: PersistentTrailStore(storage),
         editPause: Duration.zero,
       );
       final root = session.state.trail.cursor;
@@ -37,7 +37,7 @@ void main() {
       await session.dispatch(EditSource(heightModel(12)));
       final first = session.state.trail.cursor;
       await session.dispatch(
-        EditSource(heightModel(12).replaceFirst('12 - t', '12 - ')),
+        EditSource(heightModel(12).replaceFirst('12 - position', '12 - ')),
       );
       expect(session.state.draft.diagnostics, isNotEmpty);
       expect(
@@ -65,11 +65,11 @@ void main() {
       final before = session.state.trail;
       await session.close();
 
-      // A fresh store over the same files, as after relaunching the app.
+      // A fresh store over the same backing data, as after relaunch.
       session = await WorkbenchController.open(
         initial: initialContext(study),
         engine: FakeStudyEngine(),
-        trail: PersistentTrailStore(FileTrailStorage(dir)),
+        trail: PersistentTrailStore(storage),
         editPause: Duration.zero,
       );
       addTearDown(session.close);

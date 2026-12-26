@@ -1,15 +1,10 @@
-import 'dart:io';
-
-import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/trail/trail_impact.dart';
 
-/// A stand-in for the study package: reads `height() { [0ₜ ⇒ 5ₜ] : N - t }`
-/// in Dart. Provenance names the revision's document, as the journey engine
-/// does, with the entry's exact UTF-16 span.
+/// A stand-in for the study package, with an explicit position input.
 final class FakeStudyEngine implements StudyEngine {
   static final _entry = RegExp(
-    r'^height\(\) \{\n\t\[0ₜ ⇒ 5ₜ\] : (\d+) - t,\n\}\n\n$',
+    r'^height\(position\) \{\n\t\[0ₜ ⇒ 5ₜ\] : (\d+) - position,\n\}\n\n$',
   );
 
   int reads = 0;
@@ -88,13 +83,13 @@ final class FakeStudyEngine implements StudyEngine {
 }
 
 String heightModel(int height) =>
-    'height() {\n\t[0ₜ ⇒ 5ₜ] : $height - t,\n}\n\n';
+    'height(position) {\n\t[0ₜ ⇒ 5ₜ] : $height - position,\n}\n\n';
 
 const lanes = (
   id: 'lanes',
   label: 'View: Lanes',
-  source: 'lanes() {\n  [⇒] : { mark: dot, x: t, y: height(t) },\n}\n',
-  query: 'lanes()',
+  source: 'lanes(position) {\n  [⇒] : { mark: dot, x: position, y: height(position) },\n}\n',
+  query: 'lanes({coordinate})',
   origin: null,
   spread: null,
   acceptedBindings: null,
@@ -114,14 +109,3 @@ TrailContext initialContext(String study, {int height = 10}) => (
   view: lanes,
   coordinate: zero,
 );
-
-/// A scratch directory under build/, removed after the test.
-Directory scratch(String name) {
-  final dir = Directory(
-    'build/trail_test/$name-${DateTime.now().microsecondsSinceEpoch}',
-  );
-  addTearDown(() async {
-    if (await dir.exists()) await dir.delete(recursive: true);
-  });
-  return dir;
-}

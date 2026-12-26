@@ -540,12 +540,10 @@ class IsnEditorState extends State<IsnEditor> {
     final test = widget.inDraft ?? (_, _) => true;
     final items = <_Item>[
       for (final d in _atCaret())
-        for (final fix in diagnosticFixes(
-          text,
-          d.diagnostic,
-          (d.start, d.end),
-          (r) => draft.source == text && test(r, draft),
-        ))
+        for (final fix in diagnosticFixes(text, d.diagnostic, (
+          d.start,
+          d.end,
+        ), (r) => draft.source == text && test(r, draft)))
           (
             label: fix.title,
             detail: d.diagnostic.code,
@@ -1329,7 +1327,6 @@ List<Suggestion> suggestions(String source, {required int caret}) {
       continue;
     }
     final name = t.of(source);
-    if (name == 't' || name == 'progress') continue;
     final list = t.role == NameRole.definition ? defined : used;
     if (!defined.contains(name) && !list.contains(name)) list.add(name);
   }
@@ -1375,20 +1372,6 @@ List<Suggestion> suggestions(String source, {required int caret}) {
         aliases: const [],
         select: null,
       ),
-    (
-      label: 't',
-      insert: 't',
-      detail: 'the coordinate',
-      aliases: const [],
-      select: null,
-    ),
-    (
-      label: 'progress',
-      insert: 'progress',
-      detail: 'through the scope',
-      aliases: const [],
-      select: null,
-    ),
     (
       label: 'undefined',
       insert: 'undefined',

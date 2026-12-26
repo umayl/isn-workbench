@@ -13,6 +13,6 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # `respond` reads one coordinate, so the `parallel` feature, which only `read_many` uses, would add
 # rayon to the binary for nothing. Without it the same build serves wasm32, which has no threads.
-isn = { git = "https://github.com/umayl/isn", rev = "fe6c7b3429b045fc84d68c23d5746e315f50cb98", default-features = false }
+isn = { git = "https://github.com/umayl/isn", rev = "5cd2337a72915479660ab7ee6fb48df800a2efd6", default-features = false }
 serde_json = "1"
-visn = { git = "https://github.com/umayl/visn", rev = "7b0df5fb556cf39f634d606e55d32c19b9f7f4fb" }
+visn = { git = "https://github.com/umayl/visn", rev = "788566352585ac8fd4ebb68bbd5e205b2a7aa1a1" }

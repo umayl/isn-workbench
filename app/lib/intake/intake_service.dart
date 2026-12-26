@@ -302,7 +302,7 @@ final class CoreIntakeService implements IntakeService {
   ///
   /// Only Orbit's free inputs that the view's source uses and that nothing binds are offered:
   /// not the view itself, not any program layer, not the model's inputs. Members are [members]
-  /// when the user chose them, else every input-free stream of the study's own source. [seen]
+  /// when the user chose them, else every stream of the study's own source. [seen]
   /// is what has been read so far; only frames of the displayed revision count.
   @override
   Future<OrbitOffer?> offerOrbit(
@@ -338,12 +338,7 @@ final class CoreIntakeService implements IntakeService {
       context: context,
       document: document,
       unbound: unbound,
-      members:
-          members ??
-          [
-            for (final s in own.streams)
-              if (s.params.isEmpty) s.name,
-          ],
+      members: members ?? [for (final s in own.streams) s.name],
       seen: seen,
     );
   }

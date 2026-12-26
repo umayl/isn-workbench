@@ -290,7 +290,7 @@ void main() {
     await tester.pump();
     await tester.runAsync(() async {
       await session.dispatch(
-        EditSource(heightModel(12).replaceFirst('12 - t', '12 - ')),
+        EditSource(heightModel(12).replaceFirst('12 - position', '12 - ')),
       );
     });
     await tester.pump();

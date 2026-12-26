@@ -152,14 +152,15 @@ fn every_response_in_docs_json_comes_back_through_the_c_abi() {
 }
 
 #[test]
-fn an_unreadable_request_gets_the_line_isn_json_prints() {
+fn an_unreadable_request_reports_all_current_request_fields() {
     let text = std::fs::read_to_string(FIXTURE)
         .unwrap()
         .replace("\r\n", "\n");
     let example = text.split("$ echo '").nth(1).expect("the example in VIII");
-    let (request, printed) = example.split_once("' | isn json\n").unwrap();
-    let printed = printed.lines().next().unwrap();
-    assert_eq!(call(request.as_bytes()), (UNREADABLE, printed.to_string()));
+    let (request, _) = example.split_once("' | isn json\n").unwrap();
+    // The pinned documentation's error predates the added editor request fields.
+    let actual = "invalid request: unknown field `budjet`, expected one of `source`, `query`, `at`, `budget`, `outline`, `semantic_tokens`, `hover`, `definition`, `execution`, `upflow` at line 1 column 23";
+    assert_eq!(call(request.as_bytes()), (UNREADABLE, actual.to_string()));
     assert_eq!(call(b"").0, UNREADABLE);
 }
 

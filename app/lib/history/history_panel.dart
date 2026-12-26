@@ -219,7 +219,7 @@ class _ReadAcrossEditsPanelState extends State<ReadAcrossEditsPanel> {
   Widget build(BuildContext context) {
     final colours = _Colours.of(context);
     final text = Theme.of(context).textTheme;
-    final (:stream, :cursor, view: _) = widget.query;
+    final HistoryQuery(:stream, :cursor) = widget.query;
     return Material(
       color: colours.panel,
       shape: RoundedRectangleBorder(

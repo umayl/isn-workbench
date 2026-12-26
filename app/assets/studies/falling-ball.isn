@@ -1,15 +1,15 @@
-height() {
-    [0ₜ ⇒ 5ₜ] : 10 - t,
+height(position) {
+    [0ₜ ⇒ 5ₜ] : 10 - position,
 }
 
 r: 10
 π: 3.141592653589793
 turn: 2·π/5
 
-orbit(f) {
+orbit(f, position) {
     [⇒] : {
         mark: dot,
-        x: (r + f(t))·cos(turn·t),
-        y: (r + f(t))·sin(turn·t),
+        x: (r + f(position))·cos(turn·position),
+        y: (r + f(position))·sin(turn·position),
     },
 }

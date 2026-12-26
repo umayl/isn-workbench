@@ -48,8 +48,8 @@ void main() {
     test('assigns roles to names', () {
       expect(
         roles('height(t) {\n\t[⇒] : cos(t) + r,\n}\nr: 10\n'),
-        'height:definition (:open t:reserved ):close {:open [:open ⇒:arrow '
-        ']:close ::colon cos:call (:open t:reserved ):close +:operator '
+        'height:definition (:open t:parameter ):close {:open [:open ⇒:arrow '
+        ']:close ::colon cos:call (:open t:reference ):close +:operator '
         'r:reference ,:comma }:close r:definition ::colon 10:number',
       );
       expect(

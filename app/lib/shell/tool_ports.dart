@@ -5,6 +5,7 @@ import 'package:isn_core/isn_core.dart';
 
 import '../canvas/scope_arc.dart';
 import '../contracts/workbench.dart';
+import '../study/coordinate_query.dart';
 import '../study/reading_notation.dart';
 
 typedef _Json = Map<String, dynamic>;
@@ -35,12 +36,14 @@ final class ShellBridgeEngine implements StudyEngine {
     this._paths,
     this._readingQuery,
     this._alsoRead,
+    this._queries,
   );
 
   static Future<ShellBridgeEngine> open(
     String? module, {
     String readingQuery = 'drop',
     List<String> alsoRead = const [],
+    Map<String, String> queries = const {},
   }) async {
     // Opened at once on one compilation; the first ready reads.
     final [reading, check, scene, paths] = await IsnCore.openAll(
@@ -54,6 +57,7 @@ final class ShellBridgeEngine implements StudyEngine {
       paths,
       readingQuery,
       alsoRead,
+      Map.unmodifiable(queries),
     );
   }
 
@@ -63,6 +67,7 @@ final class ShellBridgeEngine implements StudyEngine {
   final IsnCore _paths;
   final String _readingQuery;
   final List<String> _alsoRead;
+  final Map<String, String> _queries;
   int _pathTicket = 0;
   int _readTicket = 0;
 
@@ -98,8 +103,11 @@ final class ShellBridgeEngine implements StudyEngine {
     final (:model, :view, :coordinate) = request.context;
     final doc = '${model.study}:${model.id}';
     final source = _program(request.context);
-    String args(String program, String query) =>
-        jsonEncode({'source': program, 'query': query, 'at': coordinate.key});
+    String args(String program, String query) => jsonEncode({
+      'source': program,
+      'query': coordinateQuery(_queries[query] ?? query, coordinate.key),
+      'at': coordinate.key,
+    });
     final modelProgram = _modelProgram(model);
     final reading = _reading.respond(args(modelProgram, _readingQuery));
     final scene = _scene.scene(args(source, view.query));
@@ -174,6 +182,7 @@ final class ShellBridgeEngine implements StudyEngine {
   }
 
   /// Reads each of [streams] at each coordinate. Every value is the core's.
+  /// Throws [FormatException] when a sample coordinate has no finite projection.
   Future<Map<String, List<StreamSample>>?> sample(
     ModelRevision model,
     List<String> streams,
@@ -182,18 +191,39 @@ final class ShellBridgeEngine implements StudyEngine {
     final ticket = ++_pathTicket;
     final program = _modelProgram(model);
     final out = <String, List<StreamSample>>{};
+    final projections = List<double?>.filled(coordinates.length, null);
     for (final stream in streams) {
       final samples = <StreamSample>[];
-      for (final at in coordinates) {
+      for (final (index, at) in coordinates.indexed) {
         if (ticket != _pathTicket) return null;
+        var position = projections[index] ?? at.number;
+        if (position == null) {
+          final answer = await _paths.respond(
+            jsonEncode({'source': program, 'query': at.key, 'at': '0'}),
+          );
+          if (ticket != _pathTicket || answer is Dropped) return null;
+          final reading = _json(answer, 'isn_json')['reading'] as _Json?;
+          final value = reading?['value'] as _Json?;
+          if (reading?['kind'] == 'value' && value?['type'] == 'number') {
+            position = (value?['float'] as num?)?.toDouble();
+          }
+        }
+        if (position == null || !position.isFinite) {
+          throw FormatException('Coordinate has no finite projection', at.key);
+        }
+        projections[index] = position;
         final answer = await _paths.respond(
-          jsonEncode({'source': program, 'query': stream, 'at': at.key}),
+          jsonEncode({
+            'source': program,
+            'query': coordinateQuery(_queries[stream] ?? stream, at.key),
+            'at': at.key,
+          }),
         );
         if (ticket != _pathTicket || answer is Dropped) return null;
         final r = _json(answer, 'isn_json')['reading'] as _Json?;
         final value = r?['value'] as _Json?;
         samples.add((
-          t: at.number ?? double.parse(at.key),
+          t: position,
           value: r?['kind'] == 'value'
               ? (value?['float'] as num?)?.toDouble()
               : null,
@@ -239,7 +269,11 @@ final class ShellBridgeEngine implements StudyEngine {
       for (final (index, at) in coordinates.indexed) {
         if (ticket != _pathTicket) return dropped;
         final answer = await _paths.scene(
-          jsonEncode({'source': source, 'query': query, 'at': at.key}),
+          jsonEncode({
+            'source': source,
+            'query': coordinateQuery(query, at.key),
+            'at': at.key,
+          }),
         );
         if (ticket != _pathTicket || answer is Dropped) return dropped;
         final scene = _json(answer, 'visn_scene');
@@ -252,7 +286,10 @@ final class ShellBridgeEngine implements StudyEngine {
           final answer = await _paths.respond(
             jsonEncode({
               'source': modelProgram,
-              'query': scopeReading,
+              'query': coordinateQuery(
+                _queries[scopeReading] ?? scopeReading!,
+                at.key,
+              ),
               'at': at.key,
             }),
           );
@@ -271,7 +308,10 @@ final class ShellBridgeEngine implements StudyEngine {
           final probe = await _paths.respond(
             jsonEncode({
               'source': modelProgram,
-              'query': guideReading,
+              'query': coordinateQuery(
+                _queries[guideReading] ?? guideReading,
+                at.key,
+              ),
               'at': at.key,
             }),
           );
@@ -328,7 +368,8 @@ final class ShellBridgeEngine implements StudyEngine {
       if (row is! _Json ||
           row['name'] != stream ||
           row['params'] is! List ||
-          (row['params'] as List).isNotEmpty) {
+          ((row['params'] as List).isNotEmpty &&
+              !_queries.containsKey(stream))) {
         continue;
       }
       for (final entry in row['entries'] as List? ?? const []) {

@@ -9,7 +9,10 @@ import 'support.dart';
 void main() {
   // The shared acceptance journey, read by the real engine rather than a test adapter.
   workbenchJourney((initial) async {
-    final engine = await IsnStudyEngine.open(module: nativeBridge());
+    final engine = await IsnStudyEngine.open(
+      module: nativeBridge(),
+      queries: const {'height': 'height({coordinate})'},
+    );
     addTearDown(engine.close);
     return WorkbenchController.open(
       initial: initial,

@@ -132,7 +132,7 @@ void main() {
       expect(completed, findsOneWidget);
       final field = tester.widget<TextField>(find.byType(TextField).first);
       expect(field.controller!.text, fallingBallSource);
-      expect(fallingBallSource, contains('g·t²/2'));
+      expect(fallingBallSource, contains('g·position²/2'));
       expect(find.text('height  0.30625', findRichText: true), findsOneWidget);
       final semantics = tester.ensureSemantics();
       final viewButton = find.ancestor(

@@ -11,8 +11,8 @@ import 'study/support.dart';
 const source = '''// π is before the source range
 signal() { [0ₜ ⇒ 3ₜ] : 7/2, }
 mask() {
-  [0ₜ ⇒ 1ₜ] : signal(t),
-  [2ₜ ⇒ 3ₜ] : signal(t),
+  [0ₜ ⇒ 1ₜ] : signal(),
+  [2ₜ ⇒ 3ₜ] : signal(),
 }
 ''';
 
@@ -20,11 +20,11 @@ const view = (
   id: 'test',
   label: 'View: test',
   source: '''
-floor() { [⇒] : { mark: dot, x: t, y: 0 }, }
-plot() { [⇒] : { mark: dot, x: t, y: signal(t) }, }
-guide() { [⇒] : { mark: dot, x: t, y: -1 }, }
+floor(position) { [⇒] : { mark: dot, x: position, y: 0 }, }
+plot(position) { [⇒] : { mark: dot, x: position, y: signal() }, }
+guide(position) { [⇒] : { mark: dot, x: position, y: -1 }, }
 ''',
-  query: 'plot',
+  query: 'plot({coordinate})',
   origin: null,
   spread: null,
   acceptedBindings: null,
@@ -74,7 +74,7 @@ void main() {
       expect(frame.readings['mask']!.kind, ReadingKind.gap);
       final trace = await engine.trace(
         context,
-        ['floor', 'plot', 'guide'],
+        ['floor({coordinate})', 'plot({coordinate})', 'guide({coordinate})'],
         [at('0.5'), at('1.5'), at('2.5')],
         guideReading: 'mask',
         scopeReading: 'signal',
@@ -93,7 +93,7 @@ void main() {
       expect(trace.scopes.single.wins, [true, true, true]);
       final unknown = await engine.trace(
         context,
-        ['floor', 'plot', 'guide'],
+        ['floor({coordinate})', 'plot({coordinate})', 'guide({coordinate})'],
         [at('1.5')],
         guideReading: 'not_a_stream',
         scopeReading: 'signal',
@@ -113,7 +113,7 @@ void main() {
   [1ₜ ⇒ 3ₜ] : 2,
   [3ₜ] : 3,
 }
-mask() { [⇒] : signal(t), }
+mask() { [⇒] : signal(), }
 ''';
       const revised = (
         study: 'test',
@@ -130,7 +130,7 @@ mask() { [⇒] : signal(t), }
       final context = (model: revised, view: view, coordinate: at('1.5'));
       final trace = await engine.trace(
         context,
-        ['floor', 'plot', 'guide'],
+        ['floor({coordinate})', 'plot({coordinate})', 'guide({coordinate})'],
         [at('0.5'), at('1.5'), at('3')],
         scopeReading: 'signal',
       );

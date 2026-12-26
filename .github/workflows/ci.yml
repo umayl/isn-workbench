@@ -82,7 +82,7 @@ jobs:
           repository: umayl/visn
           path: .ci-visn
           # Keep in sync with visnRevision in app/lib/views/registry.dart.
-          ref: 859d62ace82bc7aaa50c3986b7b7e3fe7c234ef0
+          ref: 788566352585ac8fd4ebb68bbd5e205b2a7aa1a1
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: rustup default stable
       - name: Install Flutter
@@ -157,6 +157,8 @@ jobs:
           node test/contracts/browser_journey.mjs --viewports
           check_processes
           node test/contracts/browser_journey.mjs --site
+          check_processes
+          node test/contracts/browser_journey.mjs --site-position
           check_processes
           node test/contracts/browser_journey.mjs --settings
           check_processes

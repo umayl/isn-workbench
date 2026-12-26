@@ -61,7 +61,11 @@ const _view = (
 
 const _cursor = (key: '3/2', display: '1.5', number: 1.5);
 
-const HistoryQuery _query = (stream: 'v', cursor: _cursor, view: _view);
+const HistoryQuery _query = HistoryQuery(
+  stream: 'v',
+  cursor: _cursor,
+  view: _view,
+);
 
 /// A trail whose branch has one model edit per source, root first, cursor at the end.
 TrailGraph _trail(List<String> sources, {String study = 's'}) {
@@ -91,6 +95,23 @@ TrailGraph _trail(List<String> sources, {String study = 's'}) {
 }
 
 void main() {
+  test('does not silently ignore explicit queries on another engine', () async {
+    final engine = _FakeEngine();
+    final replay = HistoryReplay(engine);
+    final step = HistoryReplay.steps(_trail(['v: 1'])).first;
+    final result = await replay.readAt(
+      step,
+      const HistoryQuery(
+        stream: 'v',
+        expression: 'v + 1',
+        cursor: _cursor,
+        view: _view,
+      ),
+    );
+    expect(result.why, 'the engine cannot read an explicit query');
+    expect(engine.reads, 0);
+  });
+
   test('replays each program once and reads repeats from the cache', () async {
     final engine = _FakeEngine();
     final replay = HistoryReplay(engine);
@@ -104,11 +125,14 @@ void main() {
     await replay.everyChange(steps, _query);
     expect(engine.reads, 2);
     // Another cursor is another reading.
-    await replay.readAt(steps.first, (
-      stream: 'v',
-      cursor: (key: '0', display: '0', number: 0),
-      view: _view,
-    ));
+    await replay.readAt(
+      steps.first,
+      HistoryQuery(
+        stream: 'v',
+        cursor: (key: '0', display: '0', number: 0),
+        view: _view,
+      ),
+    );
     expect(engine.reads, 3);
   });
 
@@ -198,7 +222,11 @@ void main() {
         acceptedBindings: null,
         spread: null,
       );
-      const HistoryQuery query = (stream: 'v', cursor: _cursor, view: view);
+      const HistoryQuery query = HistoryQuery(
+        stream: 'v',
+        cursor: _cursor,
+        view: view,
+      );
       final steps = HistoryReplay.steps(
         _trail(['v: 1/3\n', 'v: 1/3 +\n', 'v: 1/3 + 1/3\n']),
       );
@@ -211,6 +239,84 @@ void main() {
       final search = await replay.findChange(steps, 2, query);
       expect(search.change!.step.index, 2);
       expect(search.change!.before.hasReading, isFalse);
+    });
+
+    test('replays a selected parameterized stream across edits', () async {
+      final steps = HistoryReplay.steps(
+        _trail([
+          'height(position) { [0ₜ ⇒ 3ₜ] : 10 - position, }\n',
+          'height(position) { [0ₜ ⇒ 3ₜ] : 12 - position, }\n',
+        ]),
+      );
+      final readings = await replay.readAll(
+        steps,
+        HistoryQuery(
+          stream: 'height',
+          cursor: _cursor,
+          view: _view,
+          expression: 'height({coordinate})',
+        ),
+      );
+      expect(readings.map((r) => r.value?.key), ['17/2', '21/2']);
+    });
+
+    test('replay keeps explicit query and coordinate identities', () async {
+      final configured = await HistoryReplay.open(
+        module: nativeBridge(),
+        queries: const {'height': 'height(1/3)'},
+      );
+      addTearDown(configured.close);
+      final steps = HistoryReplay.steps(
+        _trail([
+          'height(position) { [0ₜ ⇒ 3ₜ] : 10 - position, }\n',
+          'other: 1\n',
+        ]),
+      );
+      const fixed = HistoryQuery(
+        stream: 'height',
+        cursor: _cursor,
+        view: _view,
+      );
+      const atCoordinate = HistoryQuery(
+        stream: 'height',
+        cursor: _cursor,
+        view: _view,
+        expression: 'height({coordinate})',
+      );
+      expect((await configured.readAt(steps.first, fixed)).value?.key, '29/3');
+      expect(
+        (await configured.readAt(steps.first, atCoordinate)).value?.key,
+        '17/2',
+      );
+      expect(configured.reads, 2);
+      expect((await configured.readAt(steps.first, fixed)).value?.key, '29/3');
+      expect(configured.reads, 2);
+      expect(
+        (await configured.readAt(steps.last, atCoordinate)).hasReading,
+        isFalse,
+      );
+      const sameProjection = HistoryQuery(
+        stream: 'height',
+        cursor: (key: '1.5', display: '1.5', number: 1.5),
+        view: _view,
+        expression: 'height({coordinate})',
+      );
+      expect(
+        (await configured.readAt(steps.first, sameProjection)).value?.key,
+        '17/2',
+      );
+      expect(configured.reads, 4);
+      const independent = HistoryQuery(
+        stream: 'height(1/3) + 1',
+        expression: 'height(1/3) + 1',
+        requireStream: false,
+        cursor: _cursor,
+        view: _view,
+      );
+      expect(
+        (await configured.readAt(steps.first, independent)).value?.key,
+        '32/3',
+      );
     });
   });
 

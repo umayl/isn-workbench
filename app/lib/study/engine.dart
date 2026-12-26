@@ -10,6 +10,7 @@ import '../contracts/workbench.dart';
 import '../intake/intake_issue.dart';
 import '../intake/layers.dart';
 import 'composition.dart';
+import 'coordinate_query.dart';
 import 'export.dart';
 import 'reading_notation.dart';
 
@@ -51,13 +52,29 @@ abstract final class StudyCodes {
 /// host cannot finish, such as one that exhausts the browser's stack, is an error reading with a
 /// [StudyCodes.coreStopped] diagnostic, never a value.
 final class IsnStudyEngine implements StudyEngine {
-  IsnStudyEngine(this._reads, this._checks, {this.budget, this.module});
+  IsnStudyEngine(
+    this._reads,
+    this._checks, {
+    this.budget,
+    this.module,
+    Map<String, String> queries = const {},
+  }) : queries = Map.unmodifiable(queries);
 
   /// Opens two lines of the core at once, reading on the first ready and checking drafts on the
   /// other. [module] is as for [IsnCore.open].
-  static Future<IsnStudyEngine> open({String? module, int? budget}) async {
+  static Future<IsnStudyEngine> open({
+    String? module,
+    int? budget,
+    Map<String, String> queries = const {},
+  }) async {
     final [reads, checks] = await IsnCore.openAll(2, module: module);
-    return IsnStudyEngine(reads, checks, budget: budget, module: module);
+    return IsnStudyEngine(
+      reads,
+      checks,
+      budget: budget,
+      module: module,
+      queries: Map.unmodifiable(queries),
+    );
   }
 
   final IsnCore _reads;
@@ -65,6 +82,10 @@ final class IsnStudyEngine implements StudyEngine {
 
   /// Where [IsnCore.open] finds the core for the export line.
   final String? module;
+
+  /// Explicit queries for model streams requiring inputs. `{coordinate}` opts
+  /// into passing the exact read coordinate as an ordinary value input.
+  final Map<String, String> queries;
 
   /// A line of its own for exports, opened on the first, so an export never drops a read.
   Future<IsnCore>? _exports;
@@ -98,12 +119,12 @@ final class IsnStudyEngine implements StudyEngine {
     ]);
   }
 
-  /// Every stream [context]'s model defines, read at its coordinate, with the core's exact values.
+  /// Every configured or input-free model stream, read with the core's exact values.
   /// A newer export supersedes this one with [StudySuperseded].
   Future<ExportedFrame> exportAt(TrailContext context) async =>
       (await exportOver(context, [context.coordinate.key])).single;
 
-  /// Every stream [context]'s model defines, read at each of [coordinates] in order. A newer
+  /// Every configured or input-free model stream, read at each coordinate in order. A newer
   /// export supersedes this one with [StudySuperseded].
   Future<List<ExportedFrame>> exportOver(
     TrailContext context,
@@ -127,7 +148,11 @@ final class IsnStudyEngine implements StudyEngine {
     } on _Dropped {
       throw const StudySuperseded('export');
     }
-    final names = _Outline(await ask(_outlineRequest(model.text)), model).names;
+    final names = _Outline(
+      await ask(_outlineRequest(model.text)),
+      model,
+      queries,
+    ).names;
     return [
       for (final at in coordinates)
         (
@@ -135,7 +160,9 @@ final class IsnStudyEngine implements StudyEngine {
           readings: {
             for (final name in names)
               name: _exported(
-                await ask(_readRequest(composition.text, name, at)),
+                await ask(
+                  _readRequest(composition.text, queries[name] ?? name, at),
+                ),
               ),
           },
         ),
@@ -192,7 +219,7 @@ final class IsnStudyEngine implements StudyEngine {
         ),
         view: shown.view,
         coordinate: shown.coordinate,
-      ), _Outline(json, composition).names);
+      ), _Outline(json, composition, queries).names);
     }
     return (
       generation: draft.generation,
@@ -215,7 +242,8 @@ final class IsnStudyEngine implements StudyEngine {
     final at = context.coordinate.key;
     for (final (kind, request) in [
       (_Kind.scene, _readRequest(text, context.view.query, at)),
-      for (final name in names) (_Kind.read, _readRequest(text, name, at)),
+      for (final name in names)
+        (_Kind.read, _readRequest(text, queries[name] ?? name, at)),
     ]) {
       if (serial != _checkSerial) return;
       if (await _ask(_checks, kind, request) is Dropped) return;
@@ -223,7 +251,25 @@ final class IsnStudyEngine implements StudyEngine {
   }
 
   @override
-  Future<ReadFrame> read(ReadRequest request) async {
+  Future<ReadFrame> read(ReadRequest request) => _read(request, const {});
+
+  /// Reads a frame with explicitly supplied per-stream queries for this read.
+  Future<ReadFrame> readWithQueries(
+    ReadRequest request,
+    Map<String, String> selected, {
+    Set<String> includeUnlisted = const {},
+  }) => _read(request, selected, includeUnlisted: includeUnlisted);
+
+  Future<ReadFrame> _read(
+    ReadRequest request,
+    Map<String, String> selected, {
+    Set<String> includeUnlisted = const {},
+  }) async {
+    if (!selected.keys.toSet().containsAll(includeUnlisted)) {
+      throw ArgumentError('Unlisted readings need an explicit query');
+    }
+    final queries = {...this.queries, ...selected};
+    final extra = Set<String>.of(includeUnlisted);
     final serial = ++_readSerial;
     _shown = request.context;
     final (:model, :view, :coordinate) = request.context;
@@ -273,7 +319,7 @@ final class IsnStudyEngine implements StudyEngine {
       outlined,
     );
     if (outlineJson == null) diagnostics.addEngine(outlined.list);
-    final outline = _Outline(outlineJson, modelComposition);
+    final outline = _Outline(outlineJson, modelComposition, queries);
 
     final scene = await ask(
       _Kind.scene,
@@ -282,10 +328,14 @@ final class IsnStudyEngine implements StudyEngine {
       'the view `${view.query}`',
     );
     final readings = <String, ReadingValue>{};
-    for (final name in outline.names) {
+    final names = [
+      ...outline.names,
+      ...extra.difference(outline.names.toSet()),
+    ];
+    for (final name in names) {
       final json = await ask(
         _Kind.read,
-        _readRequest(composition.text, name, coordinate.key),
+        _readRequest(composition.text, queries[name] ?? name, coordinate.key),
         'isn_json',
         '`$name`',
       );
@@ -377,8 +427,12 @@ final class IsnStudyEngine implements StudyEngine {
   String _outlineRequest(String text) =>
       jsonEncode({'source': text, 'outline': true});
 
-  String _readRequest(String text, String query, String at) =>
-      jsonEncode({'source': text, 'query': query, 'at': at, 'budget': ?budget});
+  String _readRequest(String text, String query, String at) => jsonEncode({
+    'source': text,
+    'query': coordinateQuery(query, at),
+    'at': at,
+    'budget': ?budget,
+  });
 
   /// The core's answer to [request] on [line], or the answer it already gave, or is giving on
   /// either line, to the same text.
@@ -503,16 +557,17 @@ final class _Answers {
   }
 }
 
-/// The streams a frame reads by name: every stream without inputs that the model's documents
-/// define, in the order the core lists them. The view's own streams are not readings.
+/// The model's input-free streams and explicitly configured queries, in outline order.
+/// The view's own streams are not readings.
 final class _Outline {
-  _Outline(_Json? json, Composition composition)
+  _Outline(_Json? json, Composition composition, Map<String, String> queries)
     : names = List.unmodifiable([
         for (final stream
             in ((json?['outline'] as _Json?)?['streams'] as List? ?? const [])
                 .cast<_Json>())
           if (composition.documentAt(stream['name_span']) != null &&
-              (stream['params'] as List).isEmpty)
+              ((stream['params'] as List).isEmpty ||
+                  queries.containsKey(stream['name'])))
             stream['name'] as String,
       ]);
 

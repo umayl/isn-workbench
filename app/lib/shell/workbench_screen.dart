@@ -128,6 +128,12 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         widget.module,
         readingQuery: site?.readingQuery ?? 'height',
         alsoRead: site == null ? const ['seen'] : const [],
+        queries: site == null
+            ? const {
+                'height': 'height({coordinate})',
+                'seen': 'seen({coordinate})',
+              }
+            : const {},
       );
       if (!mounted) {
         await pending.close();
@@ -214,14 +220,14 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     final view = context.view;
     final queries = switch (view.id) {
       'orbit' => [
-        'orbit(orbit_floor, orbit_radius)',
+        'orbit_floor_view(orbit_radius, {coordinate})',
         view.query,
-        'orbit(orbit_floor, orbit_radius - orbit_lane)',
+        'orbit_floor_view(orbit_radius - orbit_lane, {coordinate})',
       ],
       'lanes' => [
-        'lanes(lanes_floor, 0)',
+        'lanes_floor_view(0, {coordinate})',
         view.query,
-        'lanes(lanes_floor, -2)',
+        'lanes_floor_view(-2, {coordinate})',
       ],
       _ => <String>[],
     };
@@ -988,6 +994,8 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         views: availableViews(
           model: displayed.model,
           stream: _siteStudy?.readingQuery ?? 'height',
+          positionInput: _siteStudy == null,
+          readingQuery: _siteStudy?.readingQuery,
           authored: _siteStudy?.views ?? builtInViews,
           current: displayed.view,
         ),

@@ -64,6 +64,16 @@ shared test separately.
 
 ## Trail and Undo
 
+Trails for explicit-coordinate semantics use a fresh platform storage
+namespace and format version 2. They never read, rewrite, or remove data in
+the previous trail namespace. The exact coordinate key, authored model and
+view queries, inputs, and view bindings are stored verbatim; the numeric
+coordinate is only a projection. An injected storage implementation must
+likewise be dedicated to this namespace.
+Baseline matching compares the root's exact coordinate key, not its display
+or numeric projection. A site study's identity includes that same exact key,
+so reopening the same link resumes its trail without conflating coordinates.
+
 `TrailStore` persists an append and its resulting cursor atomically.
 Returning persists only the cursor and restores the selected node's
 source, inputs, view, and coordinate; it appends nothing and never

@@ -2,13 +2,13 @@ import 'dart:convert';
 
 import '../contracts/workbench.dart';
 
-/// Persisted trail format, version 1.
+/// Persisted trail format for explicit-coordinate semantics.
 ///
 /// Models are stored once per revision and views once per distinct value, so
 /// a long trail does not repeat the same source in every node. Node order is
 /// append order.
 const trailFormat = 'isn-trail';
-const trailFormatVersion = 1;
+const trailFormatVersion = 2;
 
 final class TrailFormatException extends FormatException {
   TrailFormatException(super.message);

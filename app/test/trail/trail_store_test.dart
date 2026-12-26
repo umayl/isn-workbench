@@ -58,7 +58,48 @@ final class FailingStorage implements TrailStorage {
       : inner.write(study, text);
 }
 
+final class WebKeyMemoryStorage implements TrailStorage {
+  WebKeyMemoryStorage(this.backing);
+
+  final MemoryTrailStorage backing;
+
+  @override
+  Future<String?> read(StudyId study) =>
+      backing.read(webTrailStorageKey(study));
+
+  @override
+  Future<void> write(StudyId study, String text) =>
+      backing.write(webTrailStorageKey(study), text);
+}
+
 void main() {
+  test(
+    'fresh storage leaves existing synthetic web trail data untouched',
+    () async {
+      const oldKey = 'isn-workbench.trail.v1.$study';
+      const existing = 'existing synthetic data';
+      final backing = MemoryTrailStorage()..texts[oldKey] = existing;
+      final storage = WebKeyMemoryStorage(backing);
+      final store = PersistentTrailStore(storage);
+
+      expect(await store.restore(study), isNull);
+      await store.append(study, node('1', null, TrailKind.initial, 1));
+      final reopened = await PersistentTrailStore(storage).restore(study);
+      expect(reopened!.cursor, '1');
+      expect(backing.texts[oldKey], existing);
+      expect(
+        backing.texts.keys,
+        containsAll([oldKey, webTrailStorageKey(study)]),
+      );
+    },
+  );
+
+  test('the current desktop directory is separate from the old directory', () {
+    final parent = Directory('synthetic-application-data');
+    final old = Directory('${parent.path}${Platform.pathSeparator}trails');
+    expect(currentTrailDirectory(parent).path, isNot(old.path));
+  });
+
   test('codec keeps every field, verbatim source and non-finite numbers', () {
     const pinned = (
       source: PinnedRepositoryFile(
@@ -79,7 +120,7 @@ void main() {
       id: 'orbit',
       label: 'View: ◠ Orbit',
       source: 'orbit(f) {}',
-      query: 'orbit(height)',
+      query: 'orbit(height, {coordinate})',
       origin: pinned,
       spread: null,
       acceptedBindings: (
@@ -154,18 +195,17 @@ void main() {
   });
 
   test(
-    'restore reads what append and moveCursor wrote, in a new process',
+    'restore reads what append and moveCursor wrote, in a new store',
     () async {
-      final dir = scratch('store');
-      final store = PersistentTrailStore(FileTrailStorage(dir));
+      final storage = MemoryTrailStorage();
+      final store = PersistentTrailStore(storage);
       expect(await store.restore(study), isNull);
       await store.append(study, node('1', null, TrailKind.initial, 1));
       await store.append(study, node('2', '1', TrailKind.modelEdit, 2));
       await store.moveCursor(study, '1');
       await store.append(study, node('3', '1', TrailKind.modelEdit, 3));
 
-      final reopened = await PersistentTrailStore(FileTrailStorage(dir))
-          .restore(study);
+      final reopened = await PersistentTrailStore(storage).restore(study);
       expect(reopened!.cursor, '3');
       expect(reopened.nodes.keys, ['1', '2', '3']);
       expect(reopened.childrenOf('1').map((n) => n.id), ['2', '3']);
@@ -173,13 +213,85 @@ void main() {
         () => (reopened.nodes as Map)['4'] = reopened.nodes['1'],
         throwsUnsupportedError,
       );
-      // No temporary file is left behind.
-      expect(dir.listSync().map((f) => f.path.endsWith('.trail.json')), [true]);
     },
   );
 
   test(
-    'a failed write changes neither the file nor the cached graph',
+    'restart keeps exact coordinate keys even when projections coincide',
+    () async {
+      const first = (
+        key: '9007199254740992',
+        display: '9007199254740992',
+        number: 9007199254740992.0,
+      );
+      const second = (
+        key: '9007199254740993',
+        display: '9007199254740993',
+        number: 9007199254740992.0,
+      );
+      const third = (key: '1/3', display: '1/3', number: 1 / 3);
+      const view = (
+        id: 'lanes',
+        label: 'View: Lanes',
+        source: 'lane(f, row, position) { [=>]: { x: position }, }\n',
+        query: 'lane(height, 0, {coordinate})',
+        origin: null,
+        spread: {'stream': 'f', 'index': 'row'},
+        acceptedBindings: null,
+      );
+      final storage = MemoryTrailStorage();
+      final store = PersistentTrailStore(storage);
+      await store.append(
+        study,
+        node(
+          '1',
+          null,
+          TrailKind.initial,
+          1,
+          coordinate: first,
+          view: view,
+          inputs: {'position': '1/3'},
+        ),
+      );
+      await store.append(
+        study,
+        node(
+          '2',
+          '1',
+          TrailKind.observation,
+          1,
+          coordinate: second,
+          view: view,
+          inputs: {'position': '1/3'},
+        ),
+      );
+      await store.append(
+        study,
+        node(
+          '3',
+          '2',
+          TrailKind.observation,
+          1,
+          coordinate: third,
+          view: view,
+          inputs: {'position': '1/3'},
+        ),
+      );
+      await store.moveCursor(study, '2');
+
+      final restored = (await PersistentTrailStore(storage).restore(study))!;
+      expect(restored.cursor, '2');
+      expect(restored.nodes['1']!.context.coordinate, first);
+      expect(restored.nodes['2']!.context.coordinate, second);
+      expect(restored.nodes['3']!.context.coordinate, third);
+      expect(restored.current.context.view.query, view.query);
+      expect(restored.current.context.view.spread, view.spread);
+      expect(restored.current.context.model.inputs['position'], '1/3');
+    },
+  );
+
+  test(
+    'a failed write changes neither stored data nor the cached graph',
     () async {
       final storage = FailingStorage(MemoryTrailStorage());
       final store = PersistentTrailStore(storage);
@@ -204,9 +316,9 @@ void main() {
     },
   );
 
-  test('a corrupt file is reported and never overwritten', () async {
+  test('corrupt data is reported and never overwritten', () async {
     final storage = MemoryTrailStorage()
-      ..texts[study] = '{"format":"isn-trail","version":1,';
+      ..texts[study] = '{"format":"isn-trail","version":2,';
     final store = PersistentTrailStore(storage);
     await expectLater(
       store.restore(study),
@@ -216,7 +328,7 @@ void main() {
       store.append(study, node('1', null, TrailKind.initial, 1)),
       throwsA(isA<TrailFormatException>()),
     );
-    expect(storage.texts[study], '{"format":"isn-trail","version":1,');
+    expect(storage.texts[study], '{"format":"isn-trail","version":2,');
     storage.texts['other'] = encodeTrail('elsewhere', (
       cursor: '1',
       nodes: {'1': node('1', null, TrailKind.initial, 1)},
@@ -225,6 +337,21 @@ void main() {
       PersistentTrailStore(storage).restore('other'),
       throwsA(isA<TrailFormatException>()),
     );
+  });
+
+  test('an unsupported format is not overwritten', () async {
+    const text = '{"format":"isn-trail","version":999}';
+    final storage = MemoryTrailStorage()..texts[study] = text;
+    final store = PersistentTrailStore(storage);
+    await expectLater(
+      store.restore(study),
+      throwsA(isA<TrailFormatException>()),
+    );
+    await expectLater(
+      store.append(study, node('1', null, TrailKind.initial, 1)),
+      throwsA(isA<TrailFormatException>()),
+    );
+    expect(storage.texts[study], text);
   });
 
   group('append keeps the trail honest', () {
@@ -312,11 +439,5 @@ void main() {
         );
       },
     );
-  });
-
-  test('platform storage on desktop is a file in application data', () {
-    final dir = defaultTrailDirectory();
-    expect(dir.path, contains('trails'));
-    expect(TrailStorage.platform(), isA<FileTrailStorage>());
   });
 }

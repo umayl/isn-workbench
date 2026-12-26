@@ -201,7 +201,6 @@ class SourceController extends TextEditingController {
         ),
         NameRole.parameter => TextStyle(color: th.key),
         NameRole.key => TextStyle(color: th.key),
-        NameRole.reserved => TextStyle(color: th.lit),
         NameRole.call => TextStyle(color: th.name),
         _ => TextStyle(color: th.ink),
       },

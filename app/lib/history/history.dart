@@ -17,7 +17,24 @@ import '../trail/trail_graph.dart';
 
 /// What is read across edits: one stream of the study, read at [cursor] (the study's scrub
 /// position) with [view] and its accepted bindings, as they are now.
-typedef HistoryQuery = ({String stream, AxisCoordinate cursor, ViewState view});
+final class HistoryQuery {
+  const HistoryQuery({
+    required this.stream,
+    required this.cursor,
+    required this.view,
+    this.expression,
+    this.requireStream = true,
+  }) : assert(requireStream || expression != null);
+
+  final String stream;
+  final AxisCoordinate cursor;
+  final ViewState view;
+
+  /// The selected stream's explicit query, if it takes inputs. An independent
+  /// expression may use [stream] as its display key when [requireStream] is false.
+  final String? expression;
+  final bool requireStream;
+}
 
 /// Step [index] (kₜ) of the current branch: the trail [node] whose program is read there.
 typedef HistoryStep = ({int index, TrailNode node});
@@ -84,14 +101,17 @@ typedef HistorySearch = ({
 ///
 /// Reads go through their own [StudyEngine], so replaying never supersedes the canvas's read
 /// (a study engine answers only its latest read). They are sent one at a time, and each
-/// program's frame is kept per (program, view and bindings, cursor), so a step, a query or a
-/// repeated search is read once.
+/// program's frame is kept per (program, view and bindings, cursor, selected query), so a step
+/// and repeated search of the same expression is read once.
 final class HistoryReplay {
   HistoryReplay(this._engine, {bool ownsEngine = false}) : _owns = ownsEngine;
 
   /// A replay on a new [IsnStudyEngine]; [module] is as for [IsnStudyEngine.open].
-  static Future<HistoryReplay> open({String? module}) async => HistoryReplay(
-    await IsnStudyEngine.open(module: module),
+  static Future<HistoryReplay> open({
+    String? module,
+    Map<String, String> queries = const {},
+  }) async => HistoryReplay(
+    await IsnStudyEngine.open(module: module, queries: queries),
     ownsEngine: true,
   );
 
@@ -237,11 +257,24 @@ final class HistoryReplay {
     for (var attempt = 0; ; attempt++) {
       _reads++;
       try {
+        final request = (
+          ticket: ++_ticket,
+          context: (model: model, view: query.view, coordinate: query.cursor),
+        );
+        final engine = _engine;
+        if (query.expression != null && engine is! IsnStudyEngine) {
+          return const _Read.failed('the engine cannot read an explicit query');
+        }
         return _Read.frame(
-          await _engine.read((
-            ticket: ++_ticket,
-            context: (model: model, view: query.view, coordinate: query.cursor),
-          )),
+          await (engine is IsnStudyEngine && query.expression != null
+              ? engine.readWithQueries(
+                  request,
+                  {query.stream: query.expression!},
+                  includeUnlisted: query.requireStream
+                      ? const {}
+                      : {query.stream},
+                )
+              : engine.read(request)),
         );
       } on StudySuperseded {
         // Only this replay reads on its engine, so read again, once.
@@ -253,7 +286,7 @@ final class HistoryReplay {
   }
 
   static String _key(ModelRevision model, HistoryQuery query) {
-    final (:cursor, :view, stream: _) = query;
+    final HistoryQuery(:cursor, :view, :expression) = query;
     final bindings = view.acceptedBindings;
     return jsonEncode([
       model.study,
@@ -268,6 +301,9 @@ final class HistoryReplay {
       view.id,
       view.source,
       view.query,
+      query.stream,
+      expression,
+      query.requireStream,
       if (bindings != null)
         [
           bindings.id,

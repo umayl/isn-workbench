@@ -142,6 +142,7 @@ final class SiteStudy {
             path: path,
             view: view.id,
             inputs: link.bindings,
+            coordinateKey: link.coordinate,
           ),
           id: 1,
           source: source,

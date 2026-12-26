@@ -208,42 +208,66 @@ TrailNode openedExampleRoot({
   touched: const [],
 );
 
-/// The study a site link opens. The same pinned example, view and bindings
-/// always name the same study, so a reload resumes its persisted trail
-/// instead of starting another one.
+/// The study a site link opens. The same pinned example, view, bindings and
+/// exact coordinate key name the same study on reload.
 StudyId siteStudyId({
   required String revision,
   required String path,
   required String view,
   required Map<String, String> inputs,
+  required String coordinateKey,
 }) {
   final bindings = [
     for (final key in inputs.keys.toList()..sort())
       '${Uri.encodeComponent(key)}=${Uri.encodeComponent(inputs[key]!)}',
   ].join('&');
   return 'example:$revision:${Uri.encodeComponent(path)}'
-      ':${Uri.encodeComponent(view)}:$bindings';
+      ':${Uri.encodeComponent(view)}:${Uri.encodeComponent(coordinateKey)}:$bindings';
 }
 
-/// Whether a restored trail starts from [baseline]: the same source, inputs,
-/// imports and view. A trail that does not must not be resumed, because its
-/// root is the immutable baseline every later step forks from.
+/// Whether a restored trail starts from [baseline]: the same model, view and
+/// exact coordinate key. Its root is the baseline every later step forks from.
 bool sameBaseline(TrailGraph graph, TrailContext baseline) {
   final root = graph.nodes.values.where((n) => n.parent == null).firstOrNull;
   if (root == null) return false;
-  final (:model, :view, coordinate: _) = root.context;
-  final want = baseline.model;
-  return model.source == want.source &&
-      _sameMap(model.inputs, want.inputs) &&
-      model.imports.length == want.imports.length &&
-      [
-        for (final (i, a) in model.imports.indexed)
-          a.destination.name == want.imports[i].destination.name &&
-              a.content == want.imports[i].content,
-      ].every((same) => same) &&
+  final (:model, :view, :coordinate) = root.context;
+  final wantedView = baseline.view;
+  return sameContent(model, baseline.model) &&
+      coordinate.key == baseline.coordinate.key &&
       view.id == baseline.view.id &&
-      view.source == baseline.view.source;
+      view.source == wantedView.source &&
+      view.query == wantedView.query &&
+      _sameOptionalMap(view.spread, wantedView.spread) &&
+      _sameOrigin(view.origin, wantedView.origin) &&
+      _sameOffer(view.acceptedBindings, wantedView.acceptedBindings);
 }
 
-bool _sameMap(Map<String, String> a, Map<String, String> b) =>
-    a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+bool _sameOptionalMap(Map<String, String>? a, Map<String, String>? b) =>
+    a == null ? b == null : b != null && _mapEquals(a, b);
+
+bool _sameOrigin(ImportArtifact? a, ImportArtifact? b) =>
+    a == null ? b == null : b != null && _importsKey([a]) == _importsKey([b]);
+
+bool _sameOffer(OrbitOffer? a, OrbitOffer? b) {
+  if (a == null || b == null) return a == null && b == null;
+  if (a.id != b.id ||
+      a.revision != b.revision ||
+      a.view != b.view ||
+      a.bindings.length != b.bindings.length) {
+    return false;
+  }
+  for (var i = 0; i < a.bindings.length; i++) {
+    final left = a.bindings[i];
+    final right = b.bindings[i];
+    if (left.name != right.name ||
+        left.expression != right.expression ||
+        left.rationale != right.rationale ||
+        left.evidence.length != right.evidence.length) {
+      return false;
+    }
+    for (var j = 0; j < left.evidence.length; j++) {
+      if (left.evidence[j] != right.evidence[j]) return false;
+    }
+  }
+  return true;
+}

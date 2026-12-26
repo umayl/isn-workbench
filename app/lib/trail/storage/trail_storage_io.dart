@@ -12,22 +12,30 @@ Directory defaultTrailDirectory() {
   String? base;
   if (Platform.isWindows) {
     base = env['APPDATA'] ?? env['LOCALAPPDATA'];
-    if (base != null) return Directory('$base\\ISN Workbench\\trails');
+    if (base != null) {
+      return currentTrailDirectory(Directory('$base\\ISN Workbench'));
+    }
   } else if (Platform.isMacOS) {
     base = env['HOME'];
     if (base != null) {
-      return Directory(
-        '$base/Library/Application Support/ISN Workbench/trails',
+      return currentTrailDirectory(
+        Directory('$base/Library/Application Support/ISN Workbench'),
       );
     }
   } else {
     base =
         env['XDG_DATA_HOME'] ??
         (env['HOME'] == null ? null : '${env['HOME']}/.local/share');
-    if (base != null) return Directory('$base/isn-workbench/trails');
+    if (base != null) {
+      return currentTrailDirectory(Directory('$base/isn-workbench'));
+    }
   }
   throw UnsupportedError('No home or application data folder for trails');
 }
+
+Directory currentTrailDirectory(Directory dataDirectory) => Directory(
+  '${dataDirectory.path}${Platform.pathSeparator}trails-$trailStorageNamespace',
+);
 
 /// One JSON file per study. A write goes to a sibling file that is flushed
 /// and then renamed over the old one, so a crash leaves one whole version.

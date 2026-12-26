@@ -10,12 +10,12 @@ import '../study/support.dart';
 const _model = (
   study: 'ball',
   id: 1,
-  source: 'height() {\n    [0ₜ ⇒ 5ₜ] : 10 - t,\n}\n',
+  source: 'height(position) {\n    [0ₜ ⇒ 5ₜ] : 10 - position,\n}\n',
   inputs: <String, String>{},
   imports: <ImportArtifact>[],
 );
 
-final _lanes = look(visnBuiltIns.first, _model, 'height');
+final _lanes = look(visnBuiltIns.first, _model, 'height', positionInput: true);
 
 TrailContext get _displayed => (
   model: _model,
@@ -34,18 +34,21 @@ void main() {
     expect(again.id, isNot(edited.id));
     expect(again.id, startsWith('edit:lanes:height#'));
     expect(again.label, edited.label);
-    expect(viewOrigin(_lanes), 'A copy of VISN views/lanes.isn @ 859d62a');
+    expect(viewOrigin(_lanes), 'A copy of VISN views/lanes.isn @ 7885663');
     expect(viewOrigin(edited), 'Written in this study');
   });
 
   test('the core draws the edited text', () async {
-    final engine = await IsnStudyEngine.open(module: nativeBridge());
+    final engine = await IsnStudyEngine.open(
+      module: nativeBridge(),
+      queries: const {'height': 'height({coordinate})'},
+    );
     addTearDown(engine.close);
     final edited = editedView(
       _lanes,
       _lanes.source
           .replaceFirst('gap: 1', 'gap: 1\nlift: 5')
-          .replaceFirst('y: f(t) - row·gap,', 'y: f(t) - row·gap + lift,'),
+          .replaceFirst('y: f(at) - row·gap,', 'y: f(at) - row·gap + lift,'),
     );
     final frame = await engine.read((
       ticket: 1,
@@ -107,7 +110,7 @@ void main() {
     testWidgets('shows the source and where it comes from', (tester) async {
       final result = await open(tester);
       expect(find.text(_lanes.source), findsOneWidget);
-      expect(find.textContaining('views/lanes.isn @ 859d62a'), findsOneWidget);
+      expect(find.textContaining('views/lanes.isn @ 7885663'), findsOneWidget);
       expect(drawn, [_lanes]);
       expect(tester.widget<TextButton>(use()).onPressed, isNull);
       await tester.tap(find.text('Cancel'));

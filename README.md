@@ -6,6 +6,8 @@ The ISN workbench is meant to be a live surface over [ISN](https://github.com/um
 
 The Flutter app runs in Chrome and opens a bundled falling-ball study. A Web Worker reads the study and its VISN view to draw the trajectory, the current reading and an authored gap. The shell on `main` mounts a source pane, the canvas, a scrubber and the trail; more surfaces are merged as code and not yet mounted, listed in [I](#i-what-exists). See [app/README.md](app/README.md) to run it and [the package contract](app/WORKBENCH-CONTRACT.md) for integration details.
 
+**Core compatibility.** The bridge is pinned to an ISN revision from before the removal of implicit `t`. Its bundled studies and the `count` example below use that older evaluator and are not examples of current ISN semantics. Existing trails do not record an evaluator revision, so their readings cannot be assumed to replay identically under the current core.
+
 ## Contents
 
 * [I. What exists](#i-what-exists)
@@ -42,12 +44,12 @@ The app's code sits in `app/lib/`, one directory per surface. `app/lib/main.dart
 
 * **Source pane.** A text field over the draft. Errors from the core are underlined; until a broken draft reads, the last valid revision stays on the canvas. **Undo model edit** appends a reversing edit.
 * **Scrubber.** *t* from 0 to 3 s: arrows by 0.01 s, Page Up/Down by 0.3 s, Home/End to the ends.
-* **Trail.** One line, a fork marked `? n/m`. ?/? step, Home/End go to the ends, ?/? switch branch at a fork, Esc goes back to the current step. Enter or **Return here** returns without erasing later choices. Kept per study in the browser's local storage.
+* **Trail.** One line, a fork marked `⑂ n/m`. Left/Right step, Home/End go to the ends, Up/Down switch branch at a fork, Esc goes back to the current step. Enter or **Return here** returns without erasing later choices. Kept per study in the browser's local storage.
 * **Theme.** Dark. The site and the workbench take their tokens from one source, `app/assets/theme/`, exported by `app/tool/export_theme_tokens.dart`.
 
 **In progress**, merged as code but not mounted, or landing from a `wb-*` branch:
 
-* **Editor.** A typed `=>` becomes `?`, `*` becomes `?`, and `x_t` becomes `x?`; text under a hint fades instead of being underlined.
+* **Editor.** A typed `=>` becomes `⇒`, `*` becomes `·`, and `x_t` becomes `xₜ`; text under a hint fades instead of being underlined.
 * **Playback** for the active view, Space to play or pause, stepping 0.01 s under reduced motion.
 * **Draw this differently**: the view menu with live thumbnails, and **Lanes** beside Orbit.
 * **Edit this view**: the view's VISN source beside a live drawing.

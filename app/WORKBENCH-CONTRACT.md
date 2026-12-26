@@ -153,6 +153,15 @@ textarea rather than its Flutter wrapper. Editing waits for the named source
 editor's focus, full selection and exact replacement value, not elapsed
 animation time. Run the locator regressions with
 `node --test test/contracts/browser_semantics_test.mjs` from `app`.
+On failure, the journey records the attempted inputs, trusted DOM events,
+focus and blur timeline, actual hit targets and ancestor styles, device
+metadata and uncaught runtime exceptions. Set `WORKBENCH_DIAGNOSTICS` for
+JSON evidence, the browser accessibility tree and a failure screenshot, and
+`WORKBENCH_SCREENSHOTS` for normal journey snapshots. CI uploads failure
+evidence as `browser-failure-evidence`; evidence
+capture never replaces or suppresses the failing assertion. A semantic label
+and visible rectangle alone do not establish that a physical click reaches
+the editor, nor that another platform's successful run reproduces CI.
 
 ## UI and UX review
 

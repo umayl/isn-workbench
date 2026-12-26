@@ -5,15 +5,23 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import {focusedInput, semanticRect} from './browser_semantics.mjs';
+import {editorDiagnostics, recordInputEvents} from './browser_diagnostics.mjs';
 
 const cdp = process.env.WORKBENCH_CDP ?? 'http://127.0.0.1:9340';
 const app = process.env.WORKBENCH_URL ?? 'http://localhost:8483/';
 const build = process.env.WORKBENCH_BUILD ?? path.join('build', 'web');
 const frames = process.env.WORKBENCH_SCREENSHOTS;
+const diagnostics = process.env.WORKBENCH_DIAGNOSTICS;
 const siteOnly = process.argv.includes('--site');
 const viewportOnly = process.argv.includes('--viewports');
 const settingsOnly = process.argv.includes('--settings');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const inputActions = [];
+
+function recordAction(action) {
+  inputActions.push({at: Date.now(), ...action});
+  if (inputActions.length > 64) inputActions.shift();
+}
 
 async function connect(url) {
   const ws = new WebSocket(url);
@@ -22,9 +30,14 @@ async function connect(url) {
     ws.addEventListener('error', reject, {once: true});
   });
   const calls = new Map();
+  const exceptions = [];
   let sequence = 0;
   ws.addEventListener('message', ({data}) => {
     const message = JSON.parse(data);
+    if (message.method === 'Runtime.exceptionThrown') {
+      exceptions.push(message.params);
+      if (exceptions.length > 16) exceptions.shift();
+    }
     const scheduled = calls.get(message.id);
     if (!scheduled) return;
     calls.delete(message.id);
@@ -34,6 +47,7 @@ async function connect(url) {
   });
   return {
     close: () => ws.close(),
+    exceptions,
     send: (method, params = {}) => new Promise((resolve, reject) => {
       const id = ++sequence;
       const timer = setTimeout(() => reject(new Error(`CDP timeout: ${method}`)), 10000);
@@ -92,16 +106,18 @@ async function waitFor(pattern) {
 
 async function click(pattern, button = 'left') {
   const {x, y} = await waitFor(pattern);
-  await clickAt(x, y, button);
+  await clickAt(x, y, button, pattern);
 }
 
-async function clickAt(x, y, button = 'left') {
+async function clickAt(x, y, button = 'left', expected = null) {
+  recordAction({type: 'mouse', x, y, button, expected});
   for (const type of ['mousePressed', 'mouseReleased']) {
     await tab.send('Input.dispatchMouseEvent', {type, x, y, button, clickCount: 1});
   }
 }
 
 async function touchAt(x, y) {
+  recordAction({type: 'touch', x, y});
   await tab.send('Input.dispatchTouchEvent', {
     type: 'touchStart', touchPoints: [{x, y}],
   });
@@ -132,6 +148,7 @@ async function returnToStep(pattern, preview) {
 }
 
 async function key(key, code, windowsVirtualKeyCode, modifiers = 0) {
+  recordAction({type: 'key', key, code, modifiers});
   for (const type of ['keyDown', 'keyUp']) {
     await tab.send('Input.dispatchKeyEvent', {type, key, code, windowsVirtualKeyCode, modifiers});
   }
@@ -144,7 +161,7 @@ async function waitForInput(predicate, message) {
     if (active && predicate(active)) return active;
     await sleep(100);
   }
-  assert.fail(`${message}: ${JSON.stringify(await evalPage(semanticRect, null))}`);
+  assert.fail(`${message}: ${JSON.stringify(await evalPage(editorDiagnostics))}`);
 }
 
 async function edit(text) {
@@ -158,11 +175,7 @@ async function edit(text) {
     if (!await evalPage(focusedInput)) {
       assert.ok(editor, 'ISN source editor is not accessible');
       const {x, y} = editor;
-      for (const type of ['mousePressed', 'mouseReleased']) {
-        await tab.send('Input.dispatchMouseEvent', {
-          type, x, y, button: 'left', clickCount: 1,
-        });
-      }
+      await clickAt(x, y, 'left', '^ISN source editor$');
     }
   }
   await waitForInput(() => true, 'ISN source editor did not receive focus');
@@ -178,11 +191,38 @@ async function edit(text) {
   assert.equal(active.value.replace(/\r/g, ''), text.replace(/\r/g, ''));
 }
 
-async function capture(name) {
-  if (!frames) return;
+async function capture(name, directory = frames) {
+  if (!directory) return;
   const {data} = await tab.send('Page.captureScreenshot', {format: 'png'});
-  fs.mkdirSync(frames, {recursive: true});
-  fs.writeFileSync(path.join(frames, `${name}.png`), Buffer.from(data, 'base64'));
+  fs.mkdirSync(directory, {recursive: true});
+  fs.writeFileSync(path.join(directory, `${name}.png`), Buffer.from(data, 'base64'));
+}
+
+async function captureFailure(error) {
+  try {
+    const evidence = {
+      error: {message: error.message, stack: error.stack},
+      browser: metadata, actions: inputActions, exceptions: tab.exceptions,
+      editor: await evalPage(editorDiagnostics),
+      labels: await evalPage(semanticRect, null),
+    };
+    console.error(`Browser failure diagnostics: ${JSON.stringify(evidence)}`);
+    if (diagnostics) {
+      fs.mkdirSync(diagnostics, {recursive: true});
+      fs.writeFileSync(path.join(diagnostics, 'browser-failure.json'),
+        JSON.stringify(evidence, null, 2));
+      const tree = await tab.send('Accessibility.getFullAXTree');
+      fs.writeFileSync(path.join(diagnostics, 'accessibility-tree.json'),
+        JSON.stringify(tree, null, 2));
+    }
+  } catch (diagnosticError) {
+    console.error(`Could not capture browser diagnostics: ${diagnosticError.message}`);
+  }
+  try {
+    await capture('browser-failure', diagnostics ?? frames);
+  } catch (screenshotError) {
+    console.error(`Could not capture failure screenshot: ${screenshotError.message}`);
+  }
 }
 
 function source(height) {
@@ -441,6 +481,10 @@ async function exerciseSettingsShortcut() {
 
 try {
   await tab.send('Page.enable');
+  await tab.send('Runtime.enable');
+  await tab.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(${recordInputEvents})();`,
+  });
   await tab.send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
@@ -449,7 +493,7 @@ try {
   else if (viewportOnly) await exerciseViewports();
   else await exerciseStudy();
 } catch (error) {
-  await capture('browser-failure');
+  await captureFailure(error);
   throw error;
 } finally {
   tab.close();

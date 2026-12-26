@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import {focusedInput, semanticRect} from './browser_semantics.mjs';
+import {editorDiagnostics, recordInputEvents} from './browser_diagnostics.mjs';
 
 function element(tagName, label, {x = 10, y = 20, width = 200, height = 100} = {}) {
   return {
@@ -71,4 +72,51 @@ test('focus readiness requires the named source editor, not another input', () =
   assert.equal(evaluate(focusedInput, page([], element('INPUT', 'Search'))), null);
   assert.equal(evaluate(focusedInput, page([], element('TEXTAREA', null))), null);
   assert.equal(evaluate(focusedInput, page([])), null);
+});
+
+test('diagnostics distinguish a visible editor from a different click recipient', () => {
+  const editor = element('TEXTAREA', 'ISN source editor');
+  Object.assign(editor, {value: 'height()', selectionStart: 0, selectionEnd: 8});
+  const overlay = element('FLT-SEMANTICS', null, {x: 0, y: 0, width: 1440, height: 900});
+  const context = page([editor], overlay);
+  Object.assign(context, {
+    window: {workbenchInputEvents: []},
+    navigator: {platform: 'Linux x86_64', userAgent: 'test', maxTouchPoints: 0},
+    devicePixelRatio: 1,
+    performance: {timeOrigin: 1000, now: () => 12},
+    getComputedStyle: () => ({pointerEvents: 'auto', zIndex: '2'}),
+  });
+  context.document.hasFocus = () => true;
+  context.document.elementFromPoint = () => overlay;
+  const state = evaluate(editorDiagnostics, context);
+  assert.equal(state.editors[0].element.label, 'ISN source editor');
+  assert.equal(state.editors[0].centerHits[0].tag, 'FLT-SEMANTICS');
+  assert.equal(state.editors[0].centerHits[0].label, null);
+  assert.equal(state.activeChain[0].tag, 'FLT-SEMANTICS');
+  assert.equal(state.device.platform, 'Linux x86_64');
+});
+
+test('event evidence captures the composed target and final default prevention', () => {
+  const listeners = new Map();
+  const tasks = [];
+  const context = page([]);
+  Object.assign(context, {
+    window: {}, performance: {now: () => 12},
+    setTimeout: task => tasks.push(task),
+  });
+  context.document.addEventListener = (type, listener) => listeners.set(type, listener);
+  evaluate(recordInputEvents, context);
+  const target = element('TEXTAREA', 'ISN source editor');
+  const event = {
+    clientX: 110, clientY: 70, buttons: 1, pointerType: 'mouse',
+    isTrusted: true, defaultPrevented: false, composedPath: () => [target],
+  };
+  listeners.get('mousedown')(event);
+  event.defaultPrevented = true;
+  tasks.forEach(task => task());
+  const recorded = context.window.workbenchInputEvents[0];
+  assert.equal(recorded.target.label, 'ISN source editor');
+  assert.equal(recorded.trusted, true);
+  assert.equal(recorded.buttons, 1);
+  assert.equal(recorded.defaultPrevented, true);
 });

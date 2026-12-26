@@ -117,10 +117,12 @@ jobs:
         working-directory: app
         run: flutter build web --no-web-resources-cdn
       - name: Run browser journeys
+        id: browser_journeys
         working-directory: app
         timeout-minutes: 15
         env:
           WORKBENCH_URL: http://127.0.0.1:8483/
+          WORKBENCH_DIAGNOSTICS: build/browser-diagnostics
         run: |
           node --test test/contracts/browser_semantics_test.mjs
           # Do not mistake an unrelated server or Chrome for our test processes.
@@ -158,3 +160,9 @@ jobs:
           check_processes
           node test/contracts/browser_journey.mjs --settings
           check_processes
+      - name: Upload browser failure evidence
+        if: failure() && steps.browser_journeys.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failure-evidence
+          path: app/build/browser-diagnostics

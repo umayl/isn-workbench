@@ -14,6 +14,7 @@ typedef OpenedTrailResume = ({
   String? draftSource,
   int? draftBase,
   bool rawMode,
+  bool resumeAsShared,
 });
 
 /// The browser history entry survives reload, but a newly opened link gets
@@ -39,6 +40,7 @@ Map<String, Object?> encodeOpenedTrailResume(OpenedTrailResume value) => {
   'draftSource': value.draftSource,
   'draftBase': value.draftBase,
   'rawMode': value.rawMode,
+  'resumeAsShared': value.resumeAsShared,
 };
 
 OpenedTrailResume decodeOpenedTrailResume(Map value) {
@@ -63,6 +65,7 @@ OpenedTrailResume decodeOpenedTrailResume(Map value) {
       draftSource: value['draftSource'] as String?,
       draftBase: value['draftBase'] as int?,
       rawMode: value['rawMode'] as bool? ?? false,
+      resumeAsShared: value['resumeAsShared'] as bool? ?? true,
     );
   } on Object {
     throw const FormatException('The opened trail cannot be resumed.');

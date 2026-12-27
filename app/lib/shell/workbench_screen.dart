@@ -155,7 +155,8 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           imported == null &&
               shared == null &&
               address.fragment.isEmpty &&
-              !address.queryParameters.containsKey('snapshot')
+              !address.queryParameters.containsKey('snapshot') &&
+              (saved?.resumeAsShared ?? false)
           ? saved
           : null;
       final example = shared == null && resume == null
@@ -267,16 +268,19 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         );
       }
       if (saved != null &&
-          opening != null &&
-          saved.study == opening.study &&
-          saved.draftSource != null) {
-        if (saved.cursor != controller.state.trail.cursor ||
-            saved.draftBase != controller.state.displayed.model.id) {
+          saved.study == controller.state.displayed.model.study) {
+        if (saved.draftSource != null &&
+            (saved.cursor != controller.state.trail.cursor ||
+                saved.draftBase != controller.state.displayed.model.id)) {
           throw StateError(
             'The autosaved draft belongs to a different revision; it remains in session storage.',
           );
         }
-        if (saved.draftSource != controller.state.draft.source) {
+        if (saved.cursor == controller.state.trail.cursor) {
+          await controller.dispatch(ScrubTo(saved.coordinate, ScrubPhase.end));
+        }
+        if (saved.draftSource != null &&
+            saved.draftSource != controller.state.draft.source) {
           await controller.dispatch(EditSource(saved.draftSource!));
         }
       }
@@ -296,6 +300,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           draftSource: null,
           draftBase: null,
           rawMode: asRaw,
+          resumeAsShared: true,
         ), clearAddress: true);
       }
       await _subscription?.cancel();
@@ -343,14 +348,24 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     if (!mounted) return;
     String? saveProblem;
     final shared = _sharedStudy;
-    if (!_opening && shared != null) {
+    if (!_opening) {
       final value = (
         study: updated.displayed.model.study,
         cursor: updated.trail.cursor,
         coordinate: updated.selected,
-        readingQuery: shared.readingQuery,
-        alsoRead: shared.alsoRead,
-        queries: shared.queries,
+        readingQuery:
+            shared?.readingQuery ?? _siteStudy?.readingQuery ?? 'height',
+        alsoRead:
+            shared?.alsoRead ??
+            (_siteStudy == null ? const ['seen'] : const <String>[]),
+        queries:
+            shared?.queries ??
+            (_siteStudy == null
+                ? const {
+                    'height': 'height({coordinate})',
+                    'seen': 'seen({coordinate})',
+                  }
+                : const <String, String>{}),
         draftSource: updated.draft.source == updated.displayed.model.source
             ? null
             : updated.draft.source,
@@ -358,6 +373,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
             ? null
             : updated.draft.base,
         rawMode: _rawTrail,
+        resumeAsShared: shared != null,
       );
       if (value != _lastResume) {
         try {

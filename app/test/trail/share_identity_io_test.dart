@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:isn_workbench/trail/share_identity.dart';
 import 'package:isn_workbench/trail/share_identity_io.dart';
 
 void main() {
@@ -21,6 +22,7 @@ void main() {
       draftSource: 'v: +',
       draftBase: 2,
       rawMode: true,
+      resumeAsShared: true,
     );
     final second = (
       study: 'shared:second',
@@ -32,6 +34,7 @@ void main() {
       draftSource: null as String?,
       draftBase: null as int?,
       rawMode: false,
+      resumeAsShared: false,
     );
     final writer = FileOpenedTrailResume(directory);
     expect(writer.read(), isNull);
@@ -43,10 +46,27 @@ void main() {
     expect(reader.read()!.draftSource, first.draftSource);
     expect(reader.read()!.draftBase, first.draftBase);
     expect(reader.read()!.rawMode, isTrue);
+    expect(reader.read()!.resumeAsShared, isTrue);
     writer.write(second);
     expect(reader.read()!.study, second.study);
     expect(reader.read()!.coordinate, second.coordinate);
     expect(reader.read()!.draftSource, isNull);
     expect(reader.read()!.rawMode, isFalse);
+    expect(reader.read()!.resumeAsShared, isFalse);
+  });
+
+  test('older resume records still restore as opened studies', () {
+    final old = decodeOpenedTrailResume({
+      'study': 'shared:old',
+      'cursor': '1',
+      'key': '0',
+      'display': '0',
+      'number': '0.0',
+      'readingQuery': 'v',
+      'alsoRead': <String>[],
+      'queries': <String, String>{},
+    });
+    expect(old.resumeAsShared, isTrue);
+    expect(old.draftSource, isNull);
   });
 }

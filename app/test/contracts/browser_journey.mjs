@@ -15,6 +15,7 @@ const diagnostics = process.env.WORKBENCH_DIAGNOSTICS;
 const siteOnly = process.argv.includes('--site');
 const sitePositionOnly = process.argv.includes('--site-position');
 const viewportOnly = process.argv.includes('--viewports');
+const compactGapOnly = process.argv.includes('--compact-gap');
 const settingsOnly = process.argv.includes('--settings');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const inputActions = [];
@@ -447,6 +448,31 @@ async function exerciseViewports() {
   }
 }
 
+async function exerciseCompactGap() {
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 453, height: 292, deviceScaleFactor: 1, mobile: false,
+  });
+  await tab.send('Page.navigate', {url: app});
+  await waitFor('height 0\\.30625');
+  await waitFor('supported authored scopes');
+  const scrubber = await waitFor('^Scrub t, in seconds$');
+  await clickAt(scrubber.x, scrubber.y);
+  await key('Home', 'Home', 36);
+  await waitFor('\\bCoordinate 0 seconds\\b');
+  for (let i = 0; i < 5; i++) await key('PageUp', 'PageUp', 33);
+  for (let i = 0; i < 20; i++) await key('ArrowRight', 'ArrowRight', 39);
+  await waitFor('\\bCoordinate 1\\.7 seconds\\b');
+  await waitFor('^Inspect seen gap at 1\\.7$');
+  await click('^Inspect seen gap at 1\\.7$');
+  await waitFor('seen has no value here');
+  await waitFor('seen has no value at coordinate 1\\.7');
+  await waitFor('^Step 2, Observation: Inspected seen');
+  await capture('compact-gap-453x292');
+  await key('Escape', 'Escape', 27);
+  assert.equal(await evalPage(semanticRect, 'seen has no value here'), null);
+  console.log('Compact real gap inspected at 1.7, recorded in trail and closed by Escape.');
+}
+
 async function exerciseSettingsShortcut() {
   for (const [width, height] of [[320, 844], [390, 844], [1440, 900]]) {
     await tab.send('Emulation.setDeviceMetricsOverride', {
@@ -511,7 +537,8 @@ try {
   await tab.send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
-  if (settingsOnly) await exerciseSettingsShortcut();
+  if (compactGapOnly) await exerciseCompactGap();
+  else if (settingsOnly) await exerciseSettingsShortcut();
   else if (siteOnly || sitePositionOnly) await exerciseSite(sitePositionOnly);
   else if (viewportOnly) await exerciseViewports();
   else await exerciseStudy();

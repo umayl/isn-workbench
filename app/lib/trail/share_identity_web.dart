@@ -27,14 +27,22 @@ String identity(String fragment) {
   return id;
 }
 
-void remember(OpenedTrailResume value) {
+void remember(OpenedTrailResume value, {bool clearAddress = false}) {
   final previous = _history.state?.dartify();
   final existing = previous is Map ? previous : const {};
-  _history.replaceState(
-    {...existing, 'isnOpenedTrail': encodeOpenedTrailResume(value)}.jsify(),
-    ''.toJS,
-    Uri.base.replace(query: '', fragment: '').toString().toJS,
-  );
+  final state = {
+    ...existing,
+    'isnOpenedTrail': encodeOpenedTrailResume(value),
+  }.jsify();
+  if (clearAddress) {
+    _history.replaceState(
+      state,
+      ''.toJS,
+      Uri.base.replace(query: '', fragment: '').toString().toJS,
+    );
+  } else {
+    _history.replaceState(state, ''.toJS);
+  }
 }
 
 OpenedTrailResume? resume() {

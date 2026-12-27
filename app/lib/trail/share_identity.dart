@@ -11,13 +11,19 @@ typedef OpenedTrailResume = ({
   String readingQuery,
   List<String> alsoRead,
   Map<String, String> queries,
+  String? draftSource,
+  int? draftBase,
+  bool rawMode,
 });
 
 /// The browser history entry survives reload, but a newly opened link gets
 /// a new study. This identity is not put into the shared URL.
 String sharedStudyIdentity(String fragment) => platform.identity(fragment);
 
-void rememberOpenedTrail(OpenedTrailResume value) => platform.remember(value);
+void rememberOpenedTrail(
+  OpenedTrailResume value, {
+  bool clearAddress = false,
+}) => platform.remember(value, clearAddress: clearAddress);
 
 OpenedTrailResume? resumeOpenedTrail() => platform.resume();
 
@@ -30,6 +36,9 @@ Map<String, Object?> encodeOpenedTrailResume(OpenedTrailResume value) => {
   'readingQuery': value.readingQuery,
   'alsoRead': value.alsoRead,
   'queries': value.queries,
+  'draftSource': value.draftSource,
+  'draftBase': value.draftBase,
+  'rawMode': value.rawMode,
 };
 
 OpenedTrailResume decodeOpenedTrailResume(Map value) {
@@ -51,6 +60,9 @@ OpenedTrailResume decodeOpenedTrailResume(Map value) {
       queries: Map<String, String>.unmodifiable(
         (value['queries'] as Map).cast<String, String>(),
       ),
+      draftSource: value['draftSource'] as String?,
+      draftBase: value['draftBase'] as int?,
+      rawMode: value['rawMode'] as bool? ?? false,
     );
   } on Object {
     throw const FormatException('The opened trail cannot be resumed.');

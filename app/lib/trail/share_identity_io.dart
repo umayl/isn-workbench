@@ -8,7 +8,7 @@ import 'storage/trail_storage_io.dart';
 String identity(String fragment) =>
     'shared:${DateTime.now().microsecondsSinceEpoch}:${Random().nextInt(0x7fffffff)}';
 
-void remember(OpenedTrailResume value) =>
+void remember(OpenedTrailResume value, {bool clearAddress = false}) =>
     FileOpenedTrailResume(defaultTrailDirectory()).write(value);
 
 OpenedTrailResume? resume() =>

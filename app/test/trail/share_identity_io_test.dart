@@ -18,6 +18,9 @@ void main() {
       readingQuery: 'v',
       alsoRead: <String>['g'],
       queries: <String, String>{'v': 'v({coordinate})'},
+      draftSource: 'v: +',
+      draftBase: 2,
+      rawMode: true,
     );
     final second = (
       study: 'shared:second',
@@ -26,6 +29,9 @@ void main() {
       readingQuery: 'x',
       alsoRead: <String>[],
       queries: <String, String>{},
+      draftSource: null as String?,
+      draftBase: null as int?,
+      rawMode: false,
     );
     final writer = FileOpenedTrailResume(directory);
     expect(writer.read(), isNull);
@@ -34,8 +40,13 @@ void main() {
     expect(reader.read()!.study, first.study);
     expect(reader.read()!.coordinate, first.coordinate);
     expect(reader.read()!.queries, first.queries);
+    expect(reader.read()!.draftSource, first.draftSource);
+    expect(reader.read()!.draftBase, first.draftBase);
+    expect(reader.read()!.rawMode, isTrue);
     writer.write(second);
     expect(reader.read()!.study, second.study);
     expect(reader.read()!.coordinate, second.coordinate);
+    expect(reader.read()!.draftSource, isNull);
+    expect(reader.read()!.rawMode, isFalse);
   });
 }

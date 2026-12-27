@@ -118,6 +118,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   bool _opening = true;
   bool _openedTrail = false;
   bool _rawTrail = false;
+  OpenedTrailResume? _lastResume;
 
   OrbitTheme get _palette => widget.palette;
   WorkbenchState? get _state => _controller?.state;
@@ -135,7 +136,11 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     unawaited(_open());
   }
 
-  Future<void> _open({SharedTrail? imported, bool remember = true}) async {
+  Future<void> _open({
+    SharedTrail? imported,
+    bool remember = true,
+    bool asRaw = false,
+  }) async {
     setState(() {
       _opening = true;
       _problem = null;
@@ -145,12 +150,13 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     try {
       final address = Uri.base;
       final shared = imported ?? readShareLink(address);
+      final saved = imported == null ? resumeOpenedTrail() : null;
       final resume =
           imported == null &&
               shared == null &&
               address.fragment.isEmpty &&
               !address.queryParameters.containsKey('snapshot')
-          ? resumeOpenedTrail()
+          ? saved
           : null;
       final example = shared == null && resume == null
           ? ExampleLink.fromUri(address)
@@ -260,6 +266,20 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           ScrubTo(opening.active.coordinate, ScrubPhase.end),
         );
       }
+      if (saved != null &&
+          opening != null &&
+          saved.study == opening.study &&
+          saved.draftSource != null) {
+        if (saved.cursor != controller.state.trail.cursor ||
+            saved.draftBase != controller.state.displayed.model.id) {
+          throw StateError(
+            'The autosaved draft belongs to a different revision; it remains in session storage.',
+          );
+        }
+        if (saved.draftSource != controller.state.draft.source) {
+          await controller.dispatch(EditSource(saved.draftSource!));
+        }
+      }
       if (!mounted) {
         await controller.close();
         await pending.close();
@@ -273,7 +293,10 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           readingQuery: opening.readingQuery,
           alsoRead: opening.alsoRead,
           queries: opening.queries,
-        ));
+          draftSource: null,
+          draftBase: null,
+          rawMode: asRaw,
+        ), clearAddress: true);
       }
       await _subscription?.cancel();
       await _controller?.close();
@@ -292,13 +315,17 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         _sharedStudy = opening;
         if (imported == null) {
           _openedTrail = resume != null;
-          _rawTrail = false;
+          _rawTrail = resume?.rawMode ?? false;
+        } else {
+          _openedTrail = true;
+          _rawTrail = asRaw;
         }
         _exampleLink = example;
         _opening = false;
         _traceKey = null;
       });
       _sourceEpoch.value++;
+      _lastResume = null;
       _update(controller.state);
     } on Object catch (error) {
       await pendingController?.close();
@@ -314,6 +341,34 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
 
   void _update(WorkbenchState updated) {
     if (!mounted) return;
+    String? saveProblem;
+    final shared = _sharedStudy;
+    if (!_opening && shared != null) {
+      final value = (
+        study: updated.displayed.model.study,
+        cursor: updated.trail.cursor,
+        coordinate: updated.selected,
+        readingQuery: shared.readingQuery,
+        alsoRead: shared.alsoRead,
+        queries: shared.queries,
+        draftSource: updated.draft.source == updated.displayed.model.source
+            ? null
+            : updated.draft.source,
+        draftBase: updated.draft.source == updated.displayed.model.source
+            ? null
+            : updated.draft.base,
+        rawMode: _rawTrail,
+      );
+      if (value != _lastResume) {
+        try {
+          rememberOpenedTrail(value);
+          _lastResume = value;
+        } on Object catch (error) {
+          saveProblem =
+              'Could not autosave the draft. Save program to keep it. $error';
+        }
+      }
+    }
     final context =
         (_controller?.previewFrame ?? updated.frame)?.request.context;
     if (context != null) {
@@ -326,6 +381,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     }
     _player?.sync(updated.selected);
     setState(() {
+      if (saveProblem != null) _problem = saveProblem;
       if (!_dragging) {
         _announced = _stepOf(updated.frame?.request.context.coordinate);
       }
@@ -843,10 +899,10 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         );
       }
       final previous = _controller;
-      await _open(imported: shared, remember: _rawTrail);
+      final enteringRaw = !_rawTrail;
+      await _open(imported: shared, asRaw: enteringRaw);
       if (mounted && _controller != previous) {
         setState(() {
-          _rawTrail = !_rawTrail;
           if (warnings.isNotEmpty) {
             _notice = warnings
                 .map((warning) => 'Line ${warning.line}: ${warning.message}')

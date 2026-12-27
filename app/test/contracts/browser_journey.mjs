@@ -119,7 +119,9 @@ async function waitFor(pattern, pointerReady = false) {
 }
 
 async function click(pattern, button = 'left') {
-  const {x, y} = await waitFor(pattern, pattern.startsWith('^Step '));
+  // Flutter Web can place an empty semantics node over the scene. The
+  // journeys verify the resulting action rather than DOM hit-test identity.
+  const {x, y} = await waitFor(pattern);
   await clickAt(x, y, button, pattern);
 }
 
@@ -503,7 +505,7 @@ async function exerciseTrailVisual() {
       console.log(`${prefix}: ${observed.length} actual browser frames in ${Date.now() - start}ms`);
       return observed.length;
     };
-    const node = await waitFor('^Step 4, Model edit: Edited source, earlier step$', true);
+    const node = await waitFor('^Step 4, Model edit: Edited source, earlier step$');
     await capture('trail-hover-before');
     await recordHover('trail-hover', node.x, node.y);
     console.log('Hover at physical trail location:', JSON.stringify(
@@ -517,20 +519,20 @@ async function exerciseTrailVisual() {
         await sleep(45);
       }
       await sleep(180);
-      await waitFor('^Return here ⏎$', true);
+      await waitFor('^Return here ⏎$');
       await capture('trail-hover-card-accessible');
     }
     await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 450, y: 30, button: 'none'});
     await sleep(750);
     await capture('trail-hover-leave');
-    const earlier = await waitFor('^Step 3, Model edit: Edited source, earlier step$', true);
+    const earlier = await waitFor('^Step 3, Model edit: Edited source, earlier step$');
     await clickAt(earlier.x, earlier.y);
     await waitFor('^Return here:.*Model edit · revision 3');
     await click('^Return here ⏎$');
     await waitFor('^Step 3, Model edit: Edited source, current step$');
     await compactEdit('7', 6);
     await capture('trail-branch-hover-before');
-    const branch = await waitFor('^Step 4, Model edit: Edited source, on another branch$', true);
+    const branch = await waitFor('^Step 4, Model edit: Edited source, on another branch$');
     assert.ok(branch && branch.x > 0 && branch.x < 453 && branch.y > 0 && branch.y < 292,
       'Real alternate branch must be visibly available');
     await recordHover('trail-branch-hover', branch.x, branch.y);
@@ -542,6 +544,9 @@ async function exerciseTrailVisual() {
     return;
   }
   await click('^Step 4, Model edit: Edited source, earlier step$');
+  await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 450, y: 30, button: 'none'});
+  await sleep(750);
+  await waitFor('^Return here:.*Model edit · revision 4');
   await key('Home', 'Home', 36);
   await key('ArrowRight', 'ArrowRight', 39);
   await key('ArrowRight', 'ArrowRight', 39);
@@ -586,6 +591,7 @@ async function exerciseTrailVisual() {
 
   await touchAt(alternative.x, alternative.y);
   await waitFor('^Return here:.*Model edit · revision 4');
+  await waitFor('^Step 5, Model edit: Edited source, on another branch$');
   await capture('trail-dark-compact-touch-preview');
   await key('ArrowRight', 'ArrowRight', 39);
   await waitFor('^Return here:.*Model edit · revision 5');

@@ -616,12 +616,96 @@ final class _OrbitPainter extends CustomPainter {
             ..color = palette.secondary
             ..strokeWidth = palette.hairline;
           canvas.drawLine(point, point - unit * 7, tick);
-          _label(
-            canvas,
-            '${coordinates[index].display}ₜ',
-            point - unit * 18 - const Offset(7, 6),
-            palette.secondary,
-          );
+          final text = '${coordinates[index].display}ₜ';
+          var labelPosition = point - unit * 18 - const Offset(7, 6);
+          if (compact) {
+            final measure = TextPainter(
+              text: TextSpan(
+                text: text,
+                style: TextStyle(
+                  fontFamily: palette.notationFont,
+                  fontSize: 12,
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout();
+            final tangent = Offset(-unit.dy, unit.dx);
+            final side = tangent.dx * (size.width / 2 - point.dx) >= 0
+                ? 1.0
+                : -1.0;
+            final clearance =
+                (tangent.dx.abs() * measure.width +
+                        tangent.dy.abs() * measure.height) /
+                    2 +
+                4;
+            final centers = [
+              point - unit * 18 + tangent * side * clearance,
+              point - unit * 18 - tangent * side * clearance,
+              point + unit * 18 + tangent * side * clearance,
+              point + unit * 18 - tangent * side * clearance,
+            ];
+            Rect? best;
+            var bestScore = double.infinity;
+            for (final center in centers) {
+              final candidate = Rect.fromLTWH(
+                (center.dx - measure.width / 2).clamp(
+                  0.0,
+                  math.max(0.0, size.width - measure.width),
+                ),
+                (center.dy - measure.height / 2).clamp(
+                  0.0,
+                  math.max(0.0, size.height - measure.height),
+                ),
+                measure.width,
+                measure.height,
+              );
+              final clear = candidate.inflate(2);
+              var score =
+                  (candidate.center - point).distance +
+                  (candidate.center - center).distance;
+              if (placedLabels.any((label) => label.overlaps(clear))) {
+                score += size.longestSide * 20;
+              }
+              if (cursorStart != null &&
+                  cursorEnd != null &&
+                  _segmentIntersectsRect(cursorStart!, cursorEnd!, clear)) {
+                score += size.longestSide * 10;
+              }
+              for (final path in paths) {
+                Offset? previous;
+                for (final mark in path) {
+                  final current = mark == null ? null : camera.point(mark);
+                  if (current != null &&
+                      previous != null &&
+                      _segmentIntersectsRect(previous, current, clear)) {
+                    score += size.longestSide;
+                  }
+                  previous = current;
+                }
+              }
+              for (final gapIndex in gaps) {
+                if (gapIndex < 0 || gapIndex >= paths[2].length) continue;
+                final mark = paths[2][gapIndex];
+                final hatch = mark == null ? null : camera.point(mark);
+                if (hatch != null &&
+                    _segmentIntersectsRect(
+                      hatch - const Offset(2, -4),
+                      hatch + const Offset(2, -4),
+                      clear,
+                    )) {
+                  score += size.longestSide * 2;
+                }
+              }
+              if (score < bestScore) {
+                best = candidate;
+                bestScore = score;
+              }
+            }
+            placedLabels.add(best!);
+            labelPosition = best.topLeft;
+            measure.dispose();
+          }
+          _label(canvas, text, labelPosition, palette.secondary);
         }
       }
       _paintScopes(canvas, size);
@@ -1078,3 +1162,4 @@ Rect _guideLabelRect({
         oldDelegate.cursorEnd != cursorEnd;
   }
 }
+        final placedLabels = <Rect>[];

@@ -775,7 +775,66 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
               ),
             ),
           Expanded(
-            child: overlayCoordinate
+            child: besideCoordinate
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: box.maxWidth * .36,
+                        child: Padding(
+                          padding: EdgeInsets.only(left: leftInset, top: body),
+                          child: LayoutBuilder(
+                            builder: (context, region) {
+                              final reading = OrbitReadingButton(
+                                palette: _palette,
+                                frame: _controller?.previewFrame ?? state.frame,
+                                onInspect: _inspectReading,
+                                onReadAcrossEdits: (stream, frame) =>
+                                    unawaited(_readAcrossEdits(stream, frame)),
+                                focusNode: _readingFocus,
+                              );
+                              return SingleChildScrollView(
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minHeight: region.maxHeight,
+                                  ),
+                                  child: IntrinsicHeight(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        axisLabel,
+                                        Expanded(
+                                          child: ConstrainedBox(
+                                            constraints: BoxConstraints(
+                                              minHeight: digit * 0.65,
+                                            ),
+                                            child: SizedBox(
+                                              width: region.maxWidth,
+                                              child: FittedBox(
+                                                alignment: Alignment.topLeft,
+                                                fit: BoxFit.scaleDown,
+                                                child: coordinate,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        reading,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: _canvas(state, bounded, showReading: false),
+                      ),
+                    ],
+                  )
+                : overlayCoordinate
                 ? Stack(
                     children: [
                       Positioned.fill(child: _canvas(state, bounded)),

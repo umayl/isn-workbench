@@ -436,10 +436,10 @@ index 2d861ed..93bd0a0 100644
                  style: TextButton.styleFrom(
                    foregroundColor: scheme.onSurface,
 diff --git a/app/test/trail/trail_view_test.dart b/app/test/trail/trail_view_test.dart
-index fb49312..030efa2 100644
+index fb49312..4a10f7e 100644
 --- a/app/test/trail/trail_view_test.dart
 +++ b/app/test/trail/trail_view_test.dart
-@@ -390,6 +390,175 @@ void main() {
+@@ -390,6 +390,193 @@ void main() {
      await tester.pumpWidget(const SizedBox.shrink());
    });
  
@@ -513,81 +513,99 @@ index fb49312..030efa2 100644
 +  });
 +
 +  for (final compact in [false, true]) {
-+    testWidgets('a slow pointer reaches a branch card, compact=$compact', (
-+      tester,
-+    ) async {
-+      if (compact) {
-+        tester.view.physicalSize = const Size(453, 292);
-+        tester.view.devicePixelRatio = 1;
-+        addTearDown(tester.view.resetPhysicalSize);
-+        addTearDown(tester.view.resetDevicePixelRatio);
-+      }
-+      final session = (await tester.runAsync(_open))!;
-+      addTearDown(() => tester.runAsync(session.close));
-+      if (compact) {
-+        for (final height in [10, 12, 14, 16]) {
-+          await tester.runAsync(
-+            () => session.dispatch(EditSource(heightModel(height))),
++    for (final focused in [false, true]) {
++      testWidgets(
++        'a slow pointer reaches a branch card, compact=$compact focused=$focused',
++        (tester) async {
++          if (compact) {
++            tester.view.physicalSize = const Size(453, 292);
++            tester.view.devicePixelRatio = 1;
++            addTearDown(tester.view.resetPhysicalSize);
++            addTearDown(tester.view.resetDevicePixelRatio);
++          }
++          final session = (await tester.runAsync(_open))!;
++          addTearDown(() => tester.runAsync(session.close));
++          if (compact) {
++            for (final height in [10, 12, 14, 16]) {
++              await tester.runAsync(
++                () => session.dispatch(EditSource(heightModel(height))),
++              );
++            }
++            await tester.runAsync(
++              () => session.dispatch(const ReturnToTrail('3')),
++            );
++            await tester.runAsync(
++              () => session.dispatch(EditSource(heightModel(18))),
++            );
++          } else {
++            await tester.runAsync(
++              () => session.dispatch(EditSource(heightModel(12))),
++            );
++            await tester.runAsync(
++              () => session.dispatch(const ReturnToTrail('1')),
++            );
++            await tester.runAsync(
++              () => session.dispatch(EditSource(heightModel(14))),
++            );
++          }
++          final actions = <WorkbenchAction>[];
++          await tester.pumpWidget(_Host(session, actions));
++          await tester.pumpAndSettle();
++          if (focused) {
++            await _key(tester, LogicalKeyboardKey.tab);
++            await tester.pumpAndSettle();
++          }
++          final branch = find.bySemanticsLabel(
++            'Step ${compact ? 4 : 2}, Model edit: Edited source, on another branch',
 +          );
-+        }
-+        await tester.runAsync(() => session.dispatch(const ReturnToTrail('3')));
-+        await tester.runAsync(
-+          () => session.dispatch(EditSource(heightModel(18))),
-+        );
-+      } else {
-+        await tester.runAsync(
-+          () => session.dispatch(EditSource(heightModel(12))),
-+        );
-+        await tester.runAsync(() => session.dispatch(const ReturnToTrail('1')));
-+        await tester.runAsync(
-+          () => session.dispatch(EditSource(heightModel(14))),
-+        );
-+      }
-+      final actions = <WorkbenchAction>[];
-+      await tester.pumpWidget(_Host(session, actions));
-+      await tester.pumpAndSettle();
-+      final branch = find.bySemanticsLabel(
-+        'Step ${compact ? 4 : 2}, Model edit: Edited source, on another branch',
++          await tester.ensureVisible(branch);
++          await tester.pumpAndSettle();
++          if (compact) {
++            final scroller = tester.state<ScrollableState>(
++              find
++                  .ancestor(of: branch, matching: find.byType(Scrollable))
++                  .first,
++            );
++            final position = scroller.position;
++            position.jumpTo(
++              (position.pixels - (270 - tester.getCenter(branch).dx)).clamp(
++                position.minScrollExtent,
++                position.maxScrollExtent,
++              ),
++            );
++            await tester.pump();
++          }
++          final mouse = await tester.createGesture(
++            kind: PointerDeviceKind.mouse,
++          );
++          final from = tester.getCenter(branch);
++          await mouse.addPointer(location: from);
++          await tester.pump();
++          await tester.pump(const Duration(milliseconds: 180));
++          final button = find.text('Return here ⏎');
++          final to = tester.getCenter(button);
++          if (compact) {
++            expect(
++              (from.dx - to.dx).abs(),
++              greaterThan((from.dy - to.dy).abs()),
++            );
++          }
++          for (var step = 1; step <= 20; step++) {
++            await mouse.moveTo(Offset.lerp(from, to, step / 20)!);
++            await tester.pump(const Duration(milliseconds: 120));
++          }
++          expect(
++            find.textContaining('revision ${compact ? 4 : 2}'),
++            findsOneWidget,
++          );
++          await mouse.down(to);
++          await mouse.up();
++          await tester.pump();
++          expect((actions.single as ReturnToTrail).node, compact ? '4' : '2');
++          await mouse.removePointer();
++        },
 +      );
-+      await tester.ensureVisible(branch);
-+      await tester.pumpAndSettle();
-+      if (compact) {
-+        final scroller = tester.state<ScrollableState>(
-+          find.ancestor(of: branch, matching: find.byType(Scrollable)).first,
-+        );
-+        final position = scroller.position;
-+        position.jumpTo(
-+          (position.pixels - (270 - tester.getCenter(branch).dx)).clamp(
-+            position.minScrollExtent,
-+            position.maxScrollExtent,
-+          ),
-+        );
-+        await tester.pump();
-+      }
-+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-+      final from = tester.getCenter(branch);
-+      await mouse.addPointer(location: from);
-+      await tester.pump();
-+      await tester.pump(const Duration(milliseconds: 180));
-+      final button = find.text('Return here ⏎');
-+      final to = tester.getCenter(button);
-+      if (compact) {
-+        expect((from.dx - to.dx).abs(), greaterThan((from.dy - to.dy).abs()));
-+      }
-+      for (var step = 1; step <= 20; step++) {
-+        await mouse.moveTo(Offset.lerp(from, to, step / 20)!);
-+        await tester.pump(const Duration(milliseconds: 120));
-+      }
-+      expect(
-+        find.textContaining('revision ${compact ? 4 : 2}'),
-+        findsOneWidget,
-+      );
-+      await mouse.down(to);
-+      await mouse.up();
-+      await tester.pump();
-+      expect((actions.single as ReturnToTrail).node, compact ? '4' : '2');
-+      await mouse.removePointer();
-+    });
++    }
 +  }
 +
 +  testWidgets('reduced motion keeps hover provenance without animation', (

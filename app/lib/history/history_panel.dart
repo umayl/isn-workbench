@@ -347,8 +347,10 @@ class _ReadAcrossEditsPanelState extends State<ReadAcrossEditsPanel> {
             decreasedValue: _selected > 0
                 ? _describe(_steps[_selected - 1], _readings[_selected - 1])
                 : null,
-            onIncrease: () => _select(_selected + 1),
-            onDecrease: () => _select(_selected - 1),
+            onIncrease: _selected + 1 < _steps.length
+                ? () => _select(_selected + 1)
+                : null,
+            onDecrease: _selected > 0 ? () => _select(_selected - 1) : null,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapDown: (details) {
@@ -363,6 +365,7 @@ class _ReadAcrossEditsPanelState extends State<ReadAcrossEditsPanel> {
                 );
               },
               child: Container(
+                width: double.infinity,
                 height: 132,
                 decoration: BoxDecoration(
                   border: Border.all(

@@ -33,6 +33,13 @@ including any fixed inputs or anchor, rather than guessing its arguments.
 History replay takes the selected stream's explicit query and retains it
 separately from the read coordinate.
 
+On the current reading, right-click, long-press, or focus it and press
+Shift+F10 (or the context-menu key), then choose **Read across edits**.
+The panel reads the current branch at the displayed coordinate and can return
+to a step without deleting later choices. It uses a separate engine, so replay
+does not replace the live canvas reading. Returning while a draft is not yet
+on the trail asks before discarding it.
+
 ## Run in Chrome
 
 From the repository root, using Flutter 3.47.8, Chrome, and stable Rust with
@@ -137,7 +144,8 @@ on the canvas, and the editor links to its errors.
 
 The trail keeps model edits and observations across reloads in this
 browser. Undo appends a reversing edit; trail return restores a node
-without erasing later choices. Opening a pinned site example starts a
-fresh trail. The full trail view, editor, repository intake, solvers,
-and Settings are not yet connected. See [the contract](WORKBENCH-CONTRACT.md)
+without erasing later choices. Alternate children appear beneath their
+fork. A tap previews a step; double-tap or Enter returns to it. Arrow
+keys move through steps, and up/down switch branches. Opening a pinned
+site example starts a fresh trail. See [the contract](WORKBENCH-CONTRACT.md)
 for the site handoff, ownership, and acceptance journey.

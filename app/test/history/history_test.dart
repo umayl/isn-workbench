@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -341,6 +343,46 @@ void main() {
       await tester.pumpAndSettle();
       return actions;
     }
+
+    testWidgets('plot exposes only available endpoint actions', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpPanel(tester, _trail(['v: 1', 'v: 2']));
+      final plot = find.bySemanticsLabel(RegExp(r'^v across'));
+      expect(tester.getSize(plot).width, greaterThan(100));
+      expect(
+        tester
+            .getSemantics(plot)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.increase),
+        isFalse,
+      );
+      expect(
+        tester
+            .getSemantics(plot)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.decrease),
+        isTrue,
+      );
+      await tester.tap(plot);
+      await tester.sendKeyEvent(LogicalKeyboardKey.home);
+      await tester.pump();
+      expect(
+        tester
+            .getSemantics(plot)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.increase),
+        isTrue,
+      );
+      expect(
+        tester
+            .getSemantics(plot)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.decrease),
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    });
 
     testWidgets(
       'plots the branch, reports the change and returns by keyboard',

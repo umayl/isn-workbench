@@ -16,6 +16,10 @@ const siteOnly = process.argv.includes('--site');
 const sitePositionOnly = process.argv.includes('--site-position');
 const viewportOnly = process.argv.includes('--viewports');
 const settingsOnly = process.argv.includes('--settings');
+const historyOnly = process.argv.includes('--history');
+const historySiteOnly = process.argv.includes('--history-site');
+const trailMotionOnly = process.argv.includes('--trail-motion');
+const trailVisualOnly = trailMotionOnly || process.argv.includes('--trail-visual');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const inputActions = [];
 
@@ -31,6 +35,7 @@ async function connect(url) {
     ws.addEventListener('error', reject, {once: true});
   });
   const calls = new Map();
+  const listeners = new Set();
   const exceptions = [];
   let sequence = 0;
   ws.addEventListener('message', ({data}) => {
@@ -38,6 +43,9 @@ async function connect(url) {
     if (message.method === 'Runtime.exceptionThrown') {
       exceptions.push(message.params);
       if (exceptions.length > 16) exceptions.shift();
+    }
+    if (message.method) {
+      for (const listener of listeners) listener(message);
     }
     const scheduled = calls.get(message.id);
     if (!scheduled) return;
@@ -49,6 +57,10 @@ async function connect(url) {
   return {
     close: () => ws.close(),
     exceptions,
+    onEvent: listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     send: (method, params = {}) => new Promise((resolve, reject) => {
       const id = ++sequence;
       const timer = setTimeout(() => reject(new Error(`CDP timeout: ${method}`)), 10000);
@@ -96,17 +108,18 @@ async function evalPage(fn, ...args) {
 }
 
 async function waitFor(pattern, pointerReady = false) {
-  const end = Date.now() + 45000;
+  const end = Date.now() + (trailVisualOnly ? 15000 : 45000);
   while (Date.now() < end) {
     const hit = await evalPage(semanticRect, pattern, pointerReady);
     if (hit) return hit;
     await sleep(100);
   }
+  if (trailVisualOnly) throw new Error(`UI did not show ${pattern}`);
   throw new Error(`UI did not show ${pattern}: ${JSON.stringify(await evalPage(semanticRect, null))}`);
 }
 
 async function click(pattern, button = 'left') {
-  const {x, y} = await waitFor(pattern);
+  const {x, y} = await waitFor(pattern, pattern.startsWith('^Step '));
   await clickAt(x, y, button, pattern);
 }
 
@@ -207,7 +220,7 @@ async function captureFailure(error) {
       editor: await evalPage(editorDiagnostics),
       labels: await evalPage(semanticRect, null),
     };
-    console.error(`Browser failure diagnostics: ${JSON.stringify(evidence)}`);
+    console.error(`Browser failure: ${error.message.split(': [')[0]}`);
     if (diagnostics) {
       fs.mkdirSync(diagnostics, {recursive: true});
       fs.writeFileSync(path.join(diagnostics, 'browser-failure.json'),
@@ -277,7 +290,8 @@ async function exerciseStudy() {
   await edit(source(20));
   await waitFor('^Step 6, Model edit: Edited source');
   await waitFor('height 17\\.75');
-  await click('^Branch 2 of 2');
+  await click('^Step 3, Model edit: Edited source, on another branch$');
+  await sleep(400);
   await returnToStep('^Step 4, Observation: Inspected height',
     '^Return here:.*Observation · revision 3 · .* at 0');
   await waitFor('\\bCoordinate 0 seconds\\b');
@@ -295,7 +309,8 @@ async function exerciseStudy() {
   await tab.send('Page.reload');
   await waitFor('^View: Lanes ▾$');
   await waitFor('^height 14(?:\\s|$)');
-  await click('^Branch 1 of 2');
+  await click('^Step 6, Model edit: Edited source, on another branch$');
+  await sleep(400);
   await returnToStep('^Step 6, Model edit: Edited source',
     '^Return here:.*Model edit · revision 5 · .* at 2\\.25');
   await waitFor('height 17\\.75');
@@ -303,7 +318,341 @@ async function exerciseStudy() {
   console.log('Browser trail survived reload with both branches and the saved cursor.');
 }
 
-async function exerciseSite(positionInput = false) {
+async function exerciseHistory() {
+  await tab.send('Page.navigate', {url: app});
+  await waitFor('height 0\\.30625');
+  await edit(source(12));
+  await waitFor('height 9\\.75');
+  await click('height 9\\.75', 'right');
+  await click('^Read across edits$');
+  const firstPlot = await waitFor('^height across 2 steps: 1 change');
+  await capture('history-wide');
+  await clickAt(firstPlot.left + 14, firstPlot.y);
+  await waitFor('^Return to 0ₜ$');
+  await key('Home', 'Home', 36);
+  await waitFor('^Return to 0ₜ$');
+  await click('^Return to 0ₜ$');
+  await waitFor('height 0\\.30625');
+  await click('height 0\\.30625', 'right');
+  await click('^Read across edits$');
+  const secondPlot = await waitFor('^height across 2 steps: 1 change');
+  await clickAt(secondPlot.left + secondPlot.width - 14, secondPlot.y);
+  await waitFor('^Return to 1ₜ$');
+  await key('End', 'End', 35);
+  await click('^Return to 1ₜ$');
+  await waitFor('height 9\\.75');
+  const draft = source(12).replace('12 - position', '12 - ');
+  await edit(draft);
+  await waitFor('Showing revision 2 · draft has [0-9]+ error');
+  await click('height 9\\.75', 'right');
+  await click('^Read across edits$');
+  const draftPlot = await waitFor('^height across 2 steps: 1 change');
+  await clickAt(draftPlot.left + 14, draftPlot.y);
+  await click('^Return to 0ₜ$');
+  await waitFor('^Discard the current draft\\?$');
+  await click('^Cancel$');
+  const editor = await waitFor('^ISN source editor$');
+  await clickAt(editor.x, editor.y);
+  await waitForInput(active => active.value.replace(/\r/g, '') === draft,
+    'Cancel did not preserve the source draft');
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 844, deviceScaleFactor: 1, mobile: false,
+  });
+  await tab.send('Emulation.setEmulatedMedia', {
+    features: [{name: 'prefers-reduced-motion', value: 'reduce'}],
+  });
+  await sleep(250);
+  await click('height 9\\.75', 'right');
+  await click('^Read across edits$');
+  await waitFor('^height across 2 steps: 1 change');
+  await capture('history-narrow-reduced');
+  await key('Escape', 'Escape', 27);
+  await sleep(250);
+  assert.equal(await evalPage(semanticRect, '^height across 2 steps:'), null);
+  console.log('Browser history passed: parameterized reading, replay and non-destructive return.');
+}
+
+async function exerciseTrailVisual() {
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 453, height: 292, deviceScaleFactor: 1, mobile: false,
+  });
+  await tab.send('Page.navigate', {url: app});
+  await waitFor('height 0\\.30625');
+  await waitFor('^Trail, 1 steps$');
+  await sleep(5000);
+  await capture('trail-dark-compact-single');
+
+  if (!trailMotionOnly) {
+  await tab.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed', x: 225, y: 160, button: 'left', buttons: 1, clickCount: 1,
+  });
+  await tab.send('Input.dispatchMouseEvent', {
+    type: 'mouseMoved', x: 300, y: 106, button: 'left', buttons: 1,
+  });
+  await waitFor('^Scrubbing from 2\\.25 to .*provisional, not a trail step$');
+  await waitFor('^Trail, 1 steps$');
+  await capture('trail-dark-compact-provisional');
+  await tab.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased', x: 300, y: 106, button: 'left', buttons: 0, clickCount: 1,
+  });
+  await sleep(500);
+  assert.equal(await evalPage(semanticRect, '^Scrubbing from '), null);
+  await waitFor('^Trail, 1 steps$');
+  const startTouchScrub = async () => {
+    await tab.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{x: 310, y: 105}],
+    });
+    await tab.send('Input.dispatchTouchEvent', {
+      type: 'touchMove', touchPoints: [{x: 370, y: 130}],
+    });
+    return waitFor('^Scrubbing from .*provisional, not a trail step$');
+  };
+  const firstTouch = await startTouchScrub();
+  await capture('trail-dark-compact-touch-provisional');
+  await tab.send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
+  await sleep(500);
+  assert.equal(await evalPage(semanticRect, '^Scrubbing from '), null);
+  await waitFor('^Trail, 1 steps$');
+  const secondTouch = await startTouchScrub();
+  assert.equal(secondTouch.label.match(/^Scrubbing from (.*?) to /)?.[1],
+    firstTouch.label.match(/^Scrubbing from (.*?) to /)?.[1],
+    'Touch cancellation must restore the completed coordinate');
+  await tab.send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
+  await sleep(250);
+  }
+  await tab.navigate(() => tab.send('Page.reload'));
+  await waitFor('height 0\\.30625');
+  await sleep(500);
+
+  await click('^Study: Falling ball$');
+  await click('^ISN source$');
+  const editor = await waitFor('^ISN source editor$');
+  await clickAt(editor.x, editor.y);
+  const initialSource = (await waitForInput(() => true, 'Editor did not receive focus')).value;
+  assert.ok(initialSource.includes('g: 9.8'), 'Expected the bundled falling-ball study');
+  const compactEdit = async (value, step) => {
+    await edit(initialSource.replace('g: 9.8', `g: ${value}`));
+    await click('^Close$');
+    await waitFor(`^Step ${step}, Model edit: Edited source, current step$`);
+  };
+  await compactEdit('8.8', 2);
+  await compactEdit('8', 3);
+  await compactEdit('7.8', 4);
+  await compactEdit('7.6', 5);
+  {
+    const accessible = await evalPage(() => {
+      let found;
+      function walk(root) {
+        for (const e of root.querySelectorAll('*')) {
+          if (e.shadowRoot) walk(e.shadowRoot);
+          if (e.tagName !== 'FLT-SEMANTICS' ||
+              e.getAttribute('aria-label') !== 'Step 4, Model edit: Edited source, earlier step') continue;
+          let p = e.parentElement;
+          while (p && p.scrollWidth <= p.clientWidth) p = p.parentElement;
+          const r = e.getBoundingClientRect();
+          const viewport = p?.getBoundingClientRect();
+          found = {scrollTop: p?.scrollTop, label: e.getAttribute('aria-label'),
+            role: e.getAttribute('role'), nodeTop: r.top, nodeBottom: r.bottom,
+            viewportTop: viewport?.top, viewportBottom: viewport?.bottom};
+        }
+      }
+      walk(document);
+      return found;
+    });
+    assert.ok(accessible, 'Earlier step must expose a named accessible control');
+    assert.equal(accessible.role, 'button');
+    assert.equal(accessible.scrollTop, 0, 'Horizontal trail must not scroll vertically in semantics');
+    assert.ok(accessible.nodeTop >= accessible.viewportTop &&
+      accessible.nodeBottom <= accessible.viewportBottom,
+    'Accessible node must align vertically with its visible trail');
+    const tree = await tab.send('Accessibility.getFullAXTree');
+    assert.ok(tree.nodes.some(node =>
+      node.role?.value === 'button' &&
+      node.name?.value === 'Step 4, Model edit: Edited source, earlier step'),
+    'Browser accessibility tree must expose the named step button');
+  }
+  if (trailMotionOnly) {
+    const recordHover = async (prefix, x, y) => {
+      const observed = [];
+      const unsubscribe = tab.onEvent(message => {
+        if (message.method !== 'Page.screencastFrame') return;
+        observed.push({at: Date.now(), data: message.params.data});
+        tab.send('Page.screencastFrameAck', {sessionId: message.params.sessionId}).catch(() => {});
+      });
+      await tab.send('Page.startScreencast', {format: 'jpeg', quality: 75, everyNthFrame: 1});
+      const start = Date.now();
+      try {
+        await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y, button: 'none'});
+        await sleep(80);
+        await capture(`${prefix}-80ms`);
+        await sleep(240);
+        await capture(`${prefix}-320ms`);
+      } finally {
+        await tab.send('Page.stopScreencast');
+        unsubscribe();
+      }
+      if (frames) {
+        fs.mkdirSync(frames, {recursive: true});
+        for (const [index, frame] of observed.entries()) {
+          fs.writeFileSync(path.join(frames, `${prefix}-frame-${index}-${frame.at - start}ms.jpg`),
+            Buffer.from(frame.data, 'base64'));
+        }
+      }
+      console.log(`${prefix}: ${observed.length} actual browser frames in ${Date.now() - start}ms`);
+      return observed.length;
+    };
+    const node = await waitFor('^Step 4, Model edit: Edited source, earlier step$', true);
+    await capture('trail-hover-before');
+    await recordHover('trail-hover', node.x, node.y);
+    console.log('Hover at physical trail location:', JSON.stringify(
+      (await evalPage(semanticRect, null)).filter(label => label.includes('Return here:'))));
+    {
+      const target = await waitFor('^Return here ⏎$');
+      for (let i = 1; i <= 8; i++) {
+        await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved',
+          x: node.x + (target.x - node.x) * i / 8,
+          y: node.y + (target.y - node.y) * i / 8, button: 'none'});
+        await sleep(45);
+      }
+      await sleep(180);
+      await waitFor('^Return here ⏎$', true);
+      await capture('trail-hover-card-accessible');
+    }
+    await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 450, y: 30, button: 'none'});
+    await sleep(750);
+    await capture('trail-hover-leave');
+    const earlier = await waitFor('^Step 3, Model edit: Edited source, earlier step$', true);
+    await clickAt(earlier.x, earlier.y);
+    await waitFor('^Return here:.*Model edit · revision 3');
+    await click('^Return here ⏎$');
+    await waitFor('^Step 3, Model edit: Edited source, current step$');
+    await compactEdit('7', 6);
+    await capture('trail-branch-hover-before');
+    const branch = await waitFor('^Step 4, Model edit: Edited source, on another branch$', true);
+    assert.ok(branch && branch.x > 0 && branch.x < 453 && branch.y > 0 && branch.y < 292,
+      'Real alternate branch must be visibly available');
+    await recordHover('trail-branch-hover', branch.x, branch.y);
+    await waitFor('^Return here:.*Model edit · revision 4');
+    await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 150, y: 210, button: 'none'});
+    await sleep(180);
+    await capture('trail-branch-hover-leave');
+    console.log('Real alternate branch pointer hover passed.');
+    return;
+  }
+  await click('^Step 4, Model edit: Edited source, earlier step$');
+  await key('Home', 'Home', 36);
+  await key('ArrowRight', 'ArrowRight', 39);
+  await key('ArrowRight', 'ArrowRight', 39);
+  await waitFor('^Return here:.*Model edit · revision 3');
+  await click('^Return here ⏎$');
+  await waitFor('^Step 3, Model edit: Edited source, current step$');
+  const motion = [];
+  const unsubscribe = tab.onEvent(message => {
+    if (message.method !== 'Page.screencastFrame') return;
+    motion.push({at: Date.now(), data: message.params.data});
+    tab.send('Page.screencastFrameAck', {sessionId: message.params.sessionId}).catch(() => {});
+  });
+  let observed;
+  await tab.send('Page.startScreencast', {format: 'jpeg', quality: 75, everyNthFrame: 1});
+  try {
+    await compactEdit('7', 6);
+    observed = Date.now();
+    await sleep(350);
+  } finally {
+    await tab.send('Page.stopScreencast');
+    unsubscribe();
+  }
+  const transition = motion.filter(frame =>
+    frame.at >= observed - 200 && frame.at <= observed + 350);
+  assert.ok(transition.length >= 2, 'Too few browser frames to inspect branch motion');
+  if (frames) {
+    fs.mkdirSync(frames, {recursive: true});
+    for (const [index, frame] of transition.entries()) {
+      fs.writeFileSync(path.join(frames, `trail-motion-${index}-${frame.at - observed}ms.jpg`),
+        Buffer.from(frame.data, 'base64'));
+    }
+  }
+  console.log(`Captured ${transition.length} actual browser frames around branch creation.`);
+  await compactEdit('6.8', 7);
+  await click('^Step 6, Model edit: Edited source, earlier step$');
+  await key('Home', 'Home', 36);
+  await key('ArrowRight', 'ArrowRight', 39);
+  await key('ArrowRight', 'ArrowRight', 39);
+  const alternative = await waitFor('^Step 4, Model edit: Edited source, on another branch$');
+  await sleep(1000);
+  await capture('trail-dark-compact-fork');
+
+  await touchAt(alternative.x, alternative.y);
+  await waitFor('^Return here:.*Model edit · revision 4');
+  await capture('trail-dark-compact-touch-preview');
+  await key('ArrowRight', 'ArrowRight', 39);
+  await waitFor('^Return here:.*Model edit · revision 5');
+  await capture('trail-dark-compact-keyboard-focus');
+  await key('Enter', 'Enter', 13);
+  await waitFor('^Step 5, Model edit: Edited source, current step$');
+  await key('Home', 'Home', 36);
+  await key('ArrowRight', 'ArrowRight', 39);
+  await waitFor('^Return here:.*Model edit · revision 2');
+  await key('Enter', 'Enter', 13);
+  await waitFor('^Step 2, Model edit: Edited source, current step$');
+  await capture('trail-dark-compact-return');
+
+  await evalPage(() => localStorage.setItem('isn.workbench.preferences', JSON.stringify({
+    format: 'isn-workbench-preferences', version: 1,
+    theme: {builtIn: 'light'}, values: {}, keymap: {}, themes: {},
+  })));
+  await tab.navigate(() => tab.send('Page.reload'));
+  await waitFor('^Step 2, Model edit: Edited source, current step$');
+  await sleep(500);
+  await capture('trail-light-compact-return');
+  await click('^Step 1, Start: Opened study, earlier step$');
+  await key('ArrowRight', 'ArrowRight', 39);
+  await key('ArrowRight', 'ArrowRight', 39);
+  const lightAlternative = await waitFor('^Step 6, Model edit: Edited source, on another branch$');
+  await touchAt(lightAlternative.x, lightAlternative.y);
+  await waitFor('^Return here:.*Model edit · revision 6');
+  await capture('trail-light-compact-touch-preview');
+  await key('Escape', 'Escape', 27);
+  await waitFor('^Step 2, Model edit: Edited source, current step$');
+
+  await evalPage(() => localStorage.setItem('isn.workbench.preferences', JSON.stringify({
+    format: 'isn-workbench-preferences', version: 1,
+    theme: {builtIn: 'dark'}, values: {}, keymap: {}, themes: {},
+  })));
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 1920, height: 1200, deviceScaleFactor: 1, mobile: false,
+  });
+  await tab.navigate(() => tab.send('Page.reload'));
+  await waitFor('^Step 2, Model edit: Edited source, current step$');
+  await sleep(500);
+  await capture('trail-dark-return');
+  await evalPage(() => localStorage.setItem('isn.workbench.preferences', JSON.stringify({
+    format: 'isn-workbench-preferences', version: 1,
+    theme: {builtIn: 'light'}, values: {}, keymap: {}, themes: {},
+  })));
+  await tab.navigate(() => tab.send('Page.reload'));
+  await waitFor('^Step 2, Model edit: Edited source, current step$');
+  await sleep(500);
+  await capture('trail-light-return');
+
+  await evalPage(() => localStorage.setItem('isn.workbench.preferences', JSON.stringify({
+    format: 'isn-workbench-preferences', version: 1,
+    theme: {builtIn: 'light'}, values: {'interface.textScale': 2}, keymap: {}, themes: {},
+  })));
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 844, deviceScaleFactor: 1, mobile: false,
+  });
+  await tab.send('Emulation.setEmulatedMedia', {
+    features: [{name: 'prefers-reduced-motion', value: 'reduce'}],
+  });
+  await tab.navigate(() => tab.send('Page.reload'));
+  await waitFor('^Step 2, Model edit: Edited source, current step$');
+  await sleep(500);
+  await capture('trail-light-enlarged-reduced');
+  console.log('Trail visual journey passed: real fork, touch preview, keyboard return, light and enlarged reduced motion.');
+}
+
+async function exerciseSite(positionInput = false, history = false) {
   const sha = '0123456789abcdef0123456789abcdef01234567';
   const snap = `/examples/snapshots/${sha}/fall.json`;
   const query = new URLSearchParams({
@@ -403,6 +752,21 @@ async function exerciseSite(positionInput = false) {
     await tab.navigate(() => clickAt(anchor.x, anchor.y));
     if (positionInput) {
       await waitFor(reading);
+      if (history) {
+        await edit('signal(position) { [⇒] : 3·factor + position - position, }\n');
+        const changed = '^signal\\(\\{coordinate\\}\\) 9(?:\\s|$)';
+        const plot = '^signal\\(\\{coordinate\\}\\) across 2 steps:';
+        await waitFor(changed);
+        await click(changed, 'right');
+        await click('^Read across edits$');
+        const historyPlot = await waitFor(`${plot} 1 change`);
+        await clickAt(historyPlot.left + 14, historyPlot.y);
+        await waitFor('^Return to 0ₜ$');
+        await key('Home', 'Home', 36);
+        await click('^Return to 0ₜ$');
+        await waitFor(reading);
+        console.log('Site history passed: exact-coordinate expression and return.');
+      }
       await click('^View: Chart ▾$');
       await click('^View: Lanes$');
       await waitFor('^View: Lanes ▾$');
@@ -503,13 +867,17 @@ async function exerciseSettingsShortcut() {
 try {
   await tab.send('Page.enable');
   await tab.send('Runtime.enable');
+  await tab.send('Accessibility.enable');
   await tab.send('Page.addScriptToEvaluateOnNewDocument', {
     source: `(${recordInputEvents})();`,
   });
   await tab.send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
-  if (settingsOnly) await exerciseSettingsShortcut();
+  if (historyOnly) await exerciseHistory();
+  else if (historySiteOnly) await exerciseSite(true, true);
+  else if (trailVisualOnly) await exerciseTrailVisual();
+  else if (settingsOnly) await exerciseSettingsShortcut();
   else if (siteOnly || sitePositionOnly) await exerciseSite(sitePositionOnly);
   else if (viewportOnly) await exerciseViewports();
   else await exerciseStudy();

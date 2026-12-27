@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../contracts/workbench.dart';
+import '../history/history_panel.dart';
 import '../orbit_theme.dart';
 import 'scope_arc.dart';
 
@@ -22,6 +23,7 @@ class OrbitInstrument extends StatefulWidget {
     this.scopes = const [],
     required this.staleMarks,
     required this.onInspect,
+    required this.onReadAcrossEdits,
     required this.onViews,
     required this.onPlayback,
     required this.onScrub,
@@ -37,6 +39,7 @@ class OrbitInstrument extends StatefulWidget {
   final List<ScopeArc> scopes;
   final Set<String> staleMarks;
   final VoidCallback onInspect;
+  final void Function(String stream, ReadFrame frame) onReadAcrossEdits;
   final void Function(BuildContext, Offset?) onViews;
   final VoidCallback onPlayback;
   final ValueChanged<double> onScrub;
@@ -47,11 +50,13 @@ class OrbitInstrument extends StatefulWidget {
 
 class _OrbitInstrumentState extends State<OrbitInstrument> {
   final _focus = FocusNode(debugLabel: 'Canvas');
+  final _readingFocus = FocusNode(debugLabel: 'Current reading');
   double _zoom = 1;
 
   @override
   void dispose() {
     _focus.dispose();
+    _readingFocus.dispose();
     super.dispose();
   }
 
@@ -252,48 +257,54 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                       left: noteLeft.toDouble(),
                       top: noteTop.toDouble(),
                       width: math.min(240, math.max(0, size.width - noteLeft)),
-                      child: TextButton(
-                        onPressed: widget.onInspect,
-                        style: TextButton.styleFrom(
-                          foregroundColor: widget.palette.ink,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text.rich(
-                              TextSpan(
-                                children: [
-                                  TextSpan(
-                                    text: '${readingEntry!.key}  ',
-                                    style: TextStyle(
-                                      color: widget.palette.secondary,
-                                      fontStyle: FontStyle.italic,
+                      child: ReadAcrossEditsTarget(
+                        stream: readingEntry!.key,
+                        onRead: () =>
+                            widget.onReadAcrossEdits(readingEntry.key, frame),
+                        child: TextButton(
+                          focusNode: _readingFocus,
+                          onPressed: widget.onInspect,
+                          style: TextButton.styleFrom(
+                            foregroundColor: widget.palette.ink,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(
+                                      text: '${readingEntry.key}  ',
+                                      style: TextStyle(
+                                        color: widget.palette.secondary,
+                                        fontStyle: FontStyle.italic,
+                                      ),
                                     ),
-                                  ),
-                                  TextSpan(
-                                    text: note,
-                                    style: TextStyle(
-                                      fontFamily: widget.palette.notationFont,
+                                    TextSpan(
+                                      text: note,
+                                      style: TextStyle(
+                                        fontFamily: widget.palette.notationFont,
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if (_readingDetail(reading!, frame!)
-                                case final detail?)
-                              Text(
-                                detail,
+                                  ],
+                                ),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: widget.palette.secondary,
-                                ),
                               ),
-                          ],
+                              if (_readingDetail(reading!, frame!)
+                                  case final detail?)
+                                Text(
+                                  detail,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: widget.palette.secondary,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

@@ -3,8 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
+import 'package:isn_workbench/history/history.dart';
 import 'package:isn_workbench/shell/tool_ports.dart';
 import 'package:isn_workbench/shell/site_example.dart';
+import 'package:isn_workbench/shell/workbench_screen.dart';
 import 'package:isn_workbench/views/registry.dart';
 
 import '../study/support.dart';
@@ -21,6 +23,69 @@ Uri _address([Map<String, String> overrides = const {}]) =>
     });
 
 void main() {
+  test('site history replays the complete selected expression', () async {
+    final link = ExampleLink.fromUri(_address({'t': '7/3'}))!;
+    final study = SiteStudy.decode(
+      link,
+      jsonEncode({
+        'version': 1,
+        'revision': _sha,
+        'path': 'fall.isn',
+        'title': 'Falling example',
+        'source': 'drop(startₜ, position) { [startₜ ⇒] : position + start, }\n',
+        'readingQuery': 'drop(1ₜ, {coordinate})',
+        'views': [
+          {
+            'id': 'orbit',
+            'label': 'View: Orbit',
+            'source': '',
+            'query': 'draw',
+          },
+        ],
+      }),
+    );
+    final context = study.initial;
+    final altered = (
+      study: context.model.study,
+      id: 2,
+      source: context.model.source.replaceFirst(
+        'position + start',
+        'position + start + 1',
+      ),
+      inputs: context.model.inputs,
+      imports: context.model.imports,
+    );
+    TrailNode node(String id, String? parent, TrailContext context) => (
+      id: id,
+      parent: parent,
+      kind: parent == null ? TrailKind.initial : TrailKind.modelEdit,
+      context: context,
+      reverts: null,
+      label: id,
+      touched: const <SourceRange>[],
+    );
+    final trail = (
+      cursor: '2',
+      nodes: {
+        '1': node('1', null, context),
+        '2': node('2', '1', (
+          model: altered,
+          view: context.view,
+          coordinate: context.coordinate,
+        )),
+      },
+    );
+    final query = historyQueryForReading(
+      study.readingQuery,
+      context,
+      siteReadingQuery: study.readingQuery,
+    );
+    final replay = await HistoryReplay.open(module: nativeBridge());
+    addTearDown(replay.close);
+    final readings = await replay.readAll(HistoryReplay.steps(trail), query);
+    expect(readings.map((reading) => reading.value?.key), ['10/3', '13/3']);
+  });
+
   test(
     'an exact linked reading restores the example URL and authored inputs',
     () {

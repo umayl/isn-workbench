@@ -1,8 +1,11 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/canvas/orbit_instrument.dart';
 import 'package:isn_workbench/canvas/scope_arc.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
+import 'package:isn_workbench/history/history_panel.dart';
 import 'package:isn_workbench/orbit_theme.dart';
 import 'package:isn_workbench/shell/tool_ports.dart';
 
@@ -203,6 +206,7 @@ mask() { [⇒] : signal(), }
       diagnostics: <StudyDiagnostic>[],
     );
     var inspections = 0;
+    (String, ReadFrame)? replayed;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -231,6 +235,7 @@ mask() { [⇒] : signal(), }
             ],
             staleMarks: const {},
             onInspect: () => inspections++,
+            onReadAcrossEdits: (stream, frame) => replayed = (stream, frame),
             onViews: (_, _) {},
             onPlayback: () {},
             onScrub: (_) {},
@@ -246,6 +251,22 @@ mask() { [⇒] : signal(), }
     );
     await tester.tap(find.byType(TextButton));
     expect(inspections, 1);
+    await tester.tap(find.byType(TextButton), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(readAcrossEditsLabel));
+    await tester.pumpAndSettle();
+    expect(replayed?.$1, 'signal');
+    expect(replayed?.$2, frame);
+    replayed = null;
+    tester.widget<TextButton>(find.byType(TextButton)).focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(readAcrossEditsLabel));
+    await tester.pumpAndSettle();
+    expect(replayed?.$1, 'signal');
     semantics.dispose();
     expect(tester.takeException(), isNull);
   });

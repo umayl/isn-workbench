@@ -1,17 +1,20 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_core/isn_core.dart';
 import 'package:isn_workbench/canvas/falling_ball.dart';
 import 'package:isn_workbench/canvas/orbit_instrument.dart';
+import 'package:isn_workbench/history/history_panel.dart';
 import 'package:isn_workbench/main.dart';
 import 'package:isn_workbench/shell/coordinate_display.dart';
 import 'package:isn_workbench/study.dart';
 import 'package:isn_workbench/trail/storage/trail_storage.dart';
 import 'package:isn_workbench/trail/trail_store.dart';
+import 'package:isn_workbench/trail/trail_view.dart';
 
 String _nativeModule() {
   final library = Platform.isWindows
@@ -54,6 +57,105 @@ Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
 }
 
 void main() {
+  testWidgets(
+    'reading history replays the trail and returns without deletion',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      final semantics = tester.ensureSemantics();
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final trail = PersistentTrailStore(MemoryTrailStorage());
+      await tester.runAsync(
+        () => tester.pumpWidget(
+          WorkbenchApp(module: _nativeModule(), trail: trail),
+        ),
+      );
+      await _pumpUntil(tester, () => find.byType(Slider).evaluate().isNotEmpty);
+      final edited = fallingBallSource.replaceFirst('g: 9.8', 'g: 8');
+      await tester.enterText(find.byType(TextField).first, edited);
+      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpUntil(
+        tester,
+        () => find
+            .textContaining('height  0.30625', findRichText: true)
+            .evaluate()
+            .isEmpty,
+      );
+      final target = find.byType(ReadAcrossEditsTarget);
+      expect(target, findsOneWidget);
+      await tester.tap(target, buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(readAcrossEditsLabel));
+      await _pumpUntil(
+        tester,
+        () => find.byType(ReadAcrossEditsPanel).evaluate().isNotEmpty,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      final panel = tester.widget<ReadAcrossEditsPanel>(
+        find.byType(ReadAcrossEditsPanel),
+      );
+      expect(panel.query.expression, 'height({coordinate})');
+      expect(panel.query.cursor.key, '2.25');
+      expect(panel.trail.nodes, hasLength(2));
+      await _pumpUntil(
+        tester,
+        () =>
+            find.textContaining('Found by binary search').evaluate().isNotEmpty,
+      );
+      expect(find.textContaining('no reading'), findsNothing);
+      await tester.tap(find.bySemanticsLabel(RegExp(r'^height across')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.home);
+      await _pumpUntil(
+        tester,
+        () => find.text('0.30625').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.text('Return to 0ₜ'));
+      await _pumpUntil(
+        tester,
+        () => find
+            .text('height  0.30625', findRichText: true)
+            .evaluate()
+            .isNotEmpty,
+      );
+      final restored = await tester.runAsync(
+        () => trail.restore('falling-ball'),
+      );
+      expect(restored!.nodes, hasLength(2));
+      expect(restored.cursor, '1');
+
+      final draft = '$fallingBallSource\ninvalid: +';
+      await tester.enterText(find.byType(TextField).first, draft);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(target, buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(readAcrossEditsLabel));
+      await _pumpUntil(
+        tester,
+        () => find.byType(ReadAcrossEditsPanel).evaluate().isNotEmpty,
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.bySemanticsLabel(RegExp(r'^height across')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pump();
+      await tester.tap(find.text('Return to 1ₜ'));
+      await tester.pumpAndSettle();
+      expect(find.text('Discard the current draft?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField).first).controller!.text,
+        draft,
+      );
+      final unchanged = await tester.runAsync(
+        () => trail.restore('falling-ball'),
+      );
+      expect(unchanged!.cursor, '1');
+      semantics.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('Settings shortcuts work before and after focusing source', (
     tester,
   ) async {
@@ -128,7 +230,7 @@ void main() {
       expect(canvasRect.left, closeTo(33.6, 0.01));
       expect(canvasRect.right, closeTo(1339.68, 0.01));
       expect(canvasRect.top, closeTo(158.4, 0.01));
-      expect(canvasRect.bottom, closeTo(1114, 0.01));
+      expect(canvasRect.bottom, closeTo(1100, 0.01));
       expect(completed, findsOneWidget);
       final field = tester.widget<TextField>(find.byType(TextField).first);
       expect(field.controller!.text, fallingBallSource);
@@ -160,8 +262,17 @@ void main() {
       expect(find.textContaining('Reading'), findsNothing);
       expect(completed, findsOneWidget);
       expect(find.text('height  0.30625', findRichText: true), findsOneWidget);
+      final trail = tester.widget<TrailView>(find.byType(TrailView));
+      expect(trail.scrubPreview?.from, '2.25');
+      expect(trail.scrubPreview?.to, isNot('2.25'));
+      expect(trail.state.trail.nodes, hasLength(1));
 
       await drag.up();
+      await tester.pump();
+      expect(
+        tester.widget<TrailView>(find.byType(TrailView)).scrubPreview,
+        isNull,
+      );
       await _pumpUntil(tester, () => completed.evaluate().isEmpty);
       final settled = tester.widget<Slider>(slider);
       expect(
@@ -169,6 +280,22 @@ void main() {
         isNot('2.25 s'),
       );
       expect(find.textContaining('Reading'), findsNothing);
+      final cancelled = await tester.startGesture(
+        Offset(track.center.dx, track.center.dy),
+      );
+      await cancelled.moveTo(
+        Offset(track.left + track.width * 0.3, track.center.dy),
+      );
+      await tester.pump();
+      expect(
+        tester.widget<TrailView>(find.byType(TrailView)).scrubPreview,
+        isNotNull,
+      );
+      await cancelled.cancel();
+      await tester.pump();
+      final afterCancel = tester.widget<TrailView>(find.byType(TrailView));
+      expect(afterCancel.scrubPreview, isNull);
+      expect(afterCancel.state.trail.nodes, hasLength(1));
       settled.focusNode!.requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.home);

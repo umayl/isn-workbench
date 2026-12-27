@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import '../canvas/falling_ball.dart';
 import '../canvas/orbit_instrument.dart';
 import '../contracts/workbench.dart';
+import '../history/history.dart';
+import '../history/history_panel.dart';
 import '../orbit_theme.dart';
 import '../preferences/preferences_scope.dart';
 import '../preferences/preferences_store.dart';
@@ -35,6 +37,23 @@ AxisCoordinate coordinateAt(int step) {
   final text = value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
   return (key: text, display: text, number: value);
 }
+
+const bundledReadingQueries = {
+  'height': 'height({coordinate})',
+  'seen': 'seen({coordinate})',
+};
+
+HistoryQuery historyQueryForReading(
+  String stream,
+  TrailContext shown, {
+  String? siteReadingQuery,
+}) => HistoryQuery(
+  stream: stream,
+  cursor: shown.coordinate,
+  view: shown.view,
+  expression: siteReadingQuery ?? bundledReadingQueries[stream],
+  requireStream: siteReadingQuery == null,
+);
 
 class WorkbenchScreen extends StatefulWidget {
   const WorkbenchScreen({
@@ -83,9 +102,13 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   PlaybackController? _player;
   double _rate = 1;
   Future<IsnStudyEngine>? _thumbEngine;
+  Future<HistoryReplay>? _historyReplay;
+  bool _historyOpen = false;
   int _thumbTicket = 0;
   late final _thumbnails = ThumbnailReader(_readThumbnail);
   bool _dragging = false;
+  int? _sliderPointer;
+  ({String from, String to})? _trailScrubPreview;
   int _announced = 225;
   int _traceTicket = 0;
   (RevisionId, String)? _traceKey;
@@ -128,12 +151,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         widget.module,
         readingQuery: site?.readingQuery ?? 'height',
         alsoRead: site == null ? const ['seen'] : const [],
-        queries: site == null
-            ? const {
-                'height': 'height({coordinate})',
-                'seen': 'seen({coordinate})',
-              }
-            : const {},
+        queries: site == null ? bundledReadingQueries : const {},
       );
       if (!mounted) {
         await pending.close();
@@ -271,9 +289,45 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   void _scrub(int step, ScrubPhase phase) {
     if (_opening || _state == null) return;
     final next = step.clamp(0, _lastStep);
+    _updateTrailScrub(coordinateAt(next), phase);
     if (next != _stepOf(_state!.selected)) {
       unawaited(_send(ScrubTo(coordinateAt(next), phase)));
     }
+  }
+
+  void _updateTrailScrub(AxisCoordinate coordinate, ScrubPhase phase) {
+    if (!mounted) return;
+    switch (phase) {
+      case ScrubPhase.start:
+        final from = _state?.frame?.request.context.coordinate.display;
+        setState(() {
+          _trailScrubPreview = from == null
+              ? null
+              : (from: from, to: coordinate.display);
+        });
+      case ScrubPhase.move:
+        final preview = _trailScrubPreview;
+        if (preview != null && preview.to != coordinate.display) {
+          setState(() {
+            _trailScrubPreview = (from: preview.from, to: coordinate.display);
+          });
+        }
+      case ScrubPhase.end:
+        if (_trailScrubPreview != null) {
+          setState(() => _trailScrubPreview = null);
+        }
+      case ScrubPhase.keyboard:
+        break;
+    }
+  }
+
+  void _finishSliderScrub() {
+    if (!mounted) return;
+    _dragging = false;
+    _updateTrailScrub(coordinateAt(_stepOf(_state?.selected)), ScrubPhase.end);
+    setState(
+      () => _announced = _stepOf(_state?.frame?.request.context.coordinate),
+    );
   }
 
   void _stop() => _player?.hold();
@@ -333,11 +387,83 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     return engine.read((ticket: ++_thumbTicket, context: context));
   }
 
+  Future<void> _readAcrossEdits(String stream, ReadFrame frame) async {
+    final state = _state;
+    if (!mounted || state == null || _historyOpen) return;
+    _historyOpen = true;
+    setState(_stop);
+    final shown = frame.request.context;
+    final site = _siteStudy;
+    final query = historyQueryForReading(
+      stream,
+      shown,
+      siteReadingQuery: site?.readingQuery,
+    );
+    final opening = _historyReplay ??= HistoryReplay.open(
+      module: widget.module,
+    );
+    try {
+      final HistoryReplay replay;
+      try {
+        replay = await opening;
+      } on Object catch (error) {
+        if (identical(_historyReplay, opening)) _historyReplay = null;
+        if (mounted) {
+          setState(() => _problem = 'Could not read across edits. $error');
+        }
+        return;
+      }
+      if (!mounted) return;
+      await showReadAcrossEdits(
+        context,
+        replay: replay,
+        trail: state.trail,
+        query: query,
+        reduceMotion: _reduceMotion,
+        onAction: (action) => unawaited(_returnFromHistory(action)),
+      );
+    } finally {
+      _historyOpen = false;
+    }
+  }
+
+  Future<void> _returnFromHistory(WorkbenchAction action) async {
+    final state = _state;
+    if (state == null) return;
+    if (action is ReturnToTrail &&
+        state.draft.source != state.displayed.model.source) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Discard the current draft?'),
+          content: const Text(
+            'Returning to this step replaces the draft. It is not on the trail.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Discard draft and return'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+    }
+    await _send(action);
+  }
+
   @override
   void dispose() {
     ++_traceTicket;
     _player?.dispose();
     unawaited(_thumbEngine?.then((engine) => engine.close()));
+    unawaited(
+      _historyReplay?.then((replay) => replay.close(), onError: (_) {}),
+    );
     unawaited(_subscription?.cancel());
     unawaited(_controller?.close());
     unawaited(_engine?.close());
@@ -911,6 +1037,8 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           InspectReading('Inspected ${_siteStudy?.readingQuery ?? 'height'}'),
         ),
       ),
+      onReadAcrossEdits: (stream, frame) =>
+          unawaited(_readAcrossEdits(stream, frame)),
       onViews: _viewMenu,
       onPlayback: _playback,
       onScrub: (fraction) {
@@ -942,27 +1070,36 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       const SingleActivator(LogicalKeyboardKey.end): () =>
           _scrub(_lastStep, ScrubPhase.keyboard),
     },
-    child: Slider(
-      label: 'Scrub t, in seconds',
-      focusNode: _slider,
-      max: _lastStep.toDouble(),
-      divisions: _lastStep,
-      value: step.toDouble(),
-      semanticFormatterCallback: (_) => '${coordinateAt(_announced).display} s',
-      onChangeStart: (_) {
-        _slider.requestFocus();
-        _dragging = true;
-        setState(_stop);
+    child: Listener(
+      onPointerDown: (event) => _sliderPointer ??= event.pointer,
+      onPointerUp: (event) {
+        if (_sliderPointer == event.pointer) _sliderPointer = null;
       },
-      onChangeEnd: (_) {
-        _dragging = false;
-        setState(
-          () => _announced = _stepOf(_state?.frame?.request.context.coordinate),
-        );
+      onPointerCancel: (event) {
+        if (_sliderPointer == event.pointer) {
+          _sliderPointer = null;
+          if (_dragging) _finishSliderScrub();
+        }
       },
-      onChanged: (value) => _scrub(
-        value.round(),
-        _dragging ? ScrubPhase.move : ScrubPhase.keyboard,
+      child: Slider(
+        label: 'Scrub t, in seconds',
+        focusNode: _slider,
+        max: _lastStep.toDouble(),
+        divisions: _lastStep,
+        value: step.toDouble(),
+        semanticFormatterCallback: (_) =>
+            '${coordinateAt(_announced).display} s',
+        onChangeStart: (value) {
+          _slider.requestFocus();
+          _dragging = true;
+          setState(_stop);
+          _updateTrailScrub(coordinateAt(value.round()), ScrubPhase.start);
+        },
+        onChangeEnd: (_) => _finishSliderScrub(),
+        onChanged: (value) => _scrub(
+          value.round(),
+          _dragging ? ScrubPhase.move : ScrubPhase.keyboard,
+        ),
       ),
     ),
   );
@@ -970,6 +1107,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   Widget _trail(WorkbenchState state) => TrailView(
     state: state,
     reduceMotion: _reduceMotion,
+    scrubPreview: _trailScrubPreview,
     onAction: (action) {
       if (action is ReturnToTrail) setState(_stop);
       unawaited(_send(action));

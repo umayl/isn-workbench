@@ -116,6 +116,7 @@ build, set `WORKBENCH_URL` to its
 server URL and `WORKBENCH_BUILD` to its output folder.
 Use `--compact-gap` to inspect and close a real gap at 453×292, and
 `--compact-scrub` to check a physical drag and provisional trail feedback.
+Use `--compact-reading` to check an exact solver reading at 200% text.
 
 ## Export built-in tokens for the site
 

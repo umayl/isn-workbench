@@ -1,13 +1,17 @@
 diff --git a/app/lib/trail/trail_view.dart b/app/lib/trail/trail_view.dart
-index 2d861ed..dc1b1ae 100644
+index 2d861ed..8c4517a 100644
 --- a/app/lib/trail/trail_view.dart
 +++ b/app/lib/trail/trail_view.dart
-@@ -1,3 +1,4 @@
+@@ -1,6 +1,8 @@
 +import 'dart:async';
  import 'dart:math' as math;
  
  import 'package:flutter/foundation.dart' show listEquals;
-@@ -113,7 +114,8 @@ enum _Place { current, earlier, ahead, aside }
++import 'package:flutter/gestures.dart' show GestureBinding;
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ 
+@@ -113,7 +115,8 @@ enum _Place { current, earlier, ahead, aside }
  
  const _draftId = '\u0000draft';
  
@@ -17,8 +21,11 @@ index 2d861ed..dc1b1ae 100644
    final _prefer = <TrailId, TrailId>{};
    TrailId? _anchor;
    final _keys = <TrailId, GlobalKey>{};
-@@ -123,10 +125,18 @@ class _TrailViewState extends State<TrailView> {
+@@ -121,12 +124,22 @@ class _TrailViewState extends State<TrailView> {
+   final _scroll = ScrollController();
+   final _trailTarget = GlobalKey();
    final _previewKey = GlobalKey();
++  final _detailCardKey = GlobalKey();
    final _link = LayerLink();
    final _portal = OverlayPortalController();
 +  late final AnimationController _detailMotion;
@@ -33,10 +40,11 @@ index 2d861ed..dc1b1ae 100644
 +  TrailId? _transitId;
    bool _hasFocus = false;
 +  bool _detailHovered = false;
++  Offset? _pointerPosition;
  
    FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
    TrailGraph get _graph => widget.state.trail;
-@@ -139,18 +149,46 @@ class _TrailViewState extends State<TrailView> {
+@@ -139,18 +152,47 @@ class _TrailViewState extends State<TrailView> {
    bool get _hasDraft =>
        widget.state.draft.source != widget.state.displayed.model.source;
  
@@ -60,6 +68,7 @@ index 2d861ed..dc1b1ae 100644
 +      begin: const Offset(0, 0.08),
 +      end: Offset.zero,
 +    ).animate(_detailProgress);
++    GestureBinding.instance.pointerRouter.addGlobalRoute(_trackPointer);
      WidgetsBinding.instance.addPostFrameCallback((_) {
        if (mounted) _portal.show();
      });
@@ -83,7 +92,7 @@ index 2d861ed..dc1b1ae 100644
      bool visible(({String from, String to})? preview) =>
          preview != null && preview.from != preview.to;
      if (!visible(old.scrubPreview) && visible(widget.scrubPreview)) {
-@@ -162,13 +200,15 @@ class _TrailViewState extends State<TrailView> {
+@@ -162,13 +204,15 @@ class _TrailViewState extends State<TrailView> {
          (_) => _reveal(graph.cursor),
        );
      }
@@ -103,13 +112,16 @@ index 2d861ed..dc1b1ae 100644
      }
      if (_focused != null &&
          _focused != _draftId &&
-@@ -176,15 +216,113 @@ class _TrailViewState extends State<TrailView> {
+@@ -176,15 +220,143 @@ class _TrailViewState extends State<TrailView> {
        _focused = graph.cursor;
      }
      if (_focused == _draftId && !_hasDraft) _focused = graph.cursor;
 +    if (!cursorChanged) {
 +      WidgetsBinding.instance.addPostFrameCallback((_) {
-+        if (mounted) _retargetDetail(_detailTarget);
++        if (mounted &&
++            (_detailTarget != null || _detailLeave?.isActive != true)) {
++          _retargetDetail(_detailTarget);
++        }
 +      });
 +    }
    }
@@ -120,6 +132,7 @@ index 2d861ed..dc1b1ae 100644
      _scroll.dispose();
 +    _detailLeave?.cancel();
 +    _transit?.cancel();
++    GestureBinding.instance.pointerRouter.removeGlobalRoute(_trackPointer);
 +    _detailProgress.dispose();
 +    _detailMotion.dispose();
      super.dispose();
@@ -147,6 +160,32 @@ index 2d861ed..dc1b1ae 100644
 +    _detailLeave = Timer(const Duration(milliseconds: 450), () {
 +      if (mounted) _retargetDetail(_detailTarget);
 +    });
++  }
++
++  void _trackPointer(PointerEvent event) {
++    if (event is! PointerHoverEvent) return;
++    final previous = _pointerPosition;
++    _pointerPosition = event.position;
++    if (previous == null ||
++        _detailLeave?.isActive != true ||
++        _detailTarget != null) {
++      return;
++    }
++    final render = _detailCardKey.currentContext?.findRenderObject();
++    if (render is! RenderBox || !render.hasSize) return;
++    final rect = render.localToGlobal(Offset.zero) & render.size;
++    double distance(Offset point) {
++      final x = point.dx.clamp(rect.left, rect.right);
++      final y = point.dy.clamp(rect.top, rect.bottom);
++      return (point - Offset(x, y)).distance;
++    }
++
++    final delta = distance(event.position) - distance(previous);
++    if (delta < -0.5) {
++      _retargetPointerDetail();
++    } else if (delta > 0.5) {
++      _retargetDetail(null);
++    }
 +  }
 +
 +  void _transitThrough(TrailId id) {
@@ -217,7 +256,7 @@ index 2d861ed..dc1b1ae 100644
    /// The line through the cursor, or through a branch chosen with ↑/↓.
    List<TrailNode> get _line {
      final anchor = _anchor;
-@@ -222,6 +360,7 @@ class _TrailViewState extends State<TrailView> {
+@@ -222,6 +394,7 @@ class _TrailViewState extends State<TrailView> {
    void _focusOn(TrailId id) {
      setState(() => _focused = id);
      _reveal(id);
@@ -225,19 +264,20 @@ index 2d861ed..dc1b1ae 100644
    }
  
    void _reveal(TrailId id) {
-@@ -265,7 +404,10 @@ class _TrailViewState extends State<TrailView> {
+@@ -265,7 +438,11 @@ class _TrailViewState extends State<TrailView> {
        _anchor = _graph.isAncestor(node.id, _graph.cursor) ? null : node.id;
        _focused = node.id;
      });
 -    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(node.id));
 +    WidgetsBinding.instance.addPostFrameCallback((_) {
++      if (!mounted) return;
 +      _reveal(node.id);
 +      _retargetDetail(_hovered ?? node.id);
 +    });
    }
  
    void _preview(TrailId id, TrailNode? branch) {
-@@ -334,7 +476,6 @@ class _TrailViewState extends State<TrailView> {
+@@ -334,7 +511,6 @@ class _TrailViewState extends State<TrailView> {
          .ceilToDouble();
      final headerHeight = math.max(44.0, lineHeight * 2);
      final baseline = (headerHeight - lineHeight * 2) / 2 + lineHeight * 1.5;
@@ -245,7 +285,7 @@ index 2d861ed..dc1b1ae 100644
      final children = <Widget>[];
      for (final (index, node) in line.indexed) {
        final place = _placeOf(node.id);
-@@ -465,10 +606,13 @@ class _TrailViewState extends State<TrailView> {
+@@ -465,10 +641,13 @@ class _TrailViewState extends State<TrailView> {
      return Focus(
        focusNode: _focus,
        onKeyEvent: _onKey,
@@ -263,7 +303,7 @@ index 2d861ed..dc1b1ae 100644
        child: Semantics(
          container: true,
          label: 'Trail, ${graph.nodes.length} steps',
-@@ -483,7 +627,7 @@ class _TrailViewState extends State<TrailView> {
+@@ -483,7 +662,7 @@ class _TrailViewState extends State<TrailView> {
                  controller: _portal,
                  // The detail floats above the line, so showing it never
                  // shifts the layout around the trail.
@@ -272,13 +312,14 @@ index 2d861ed..dc1b1ae 100644
                      ? const SizedBox.shrink()
                      : CompositedTransformFollower(
                          link: _link,
-@@ -513,8 +657,29 @@ class _TrailViewState extends State<TrailView> {
+@@ -513,8 +692,30 @@ class _TrailViewState extends State<TrailView> {
                                          MediaQuery.sizeOf(context).height,
                                    ),
                                  ),
 -                                child: SingleChildScrollView(
 -                                  child: _detail(detailId, base, scheme),
 +                                child: MouseRegion(
++                                  key: _detailCardKey,
 +                                  onEnter: (_) => _setDetailHovered(true),
 +                                  onExit: (_) => _setDetailHovered(false),
 +                                  child: ExcludeSemantics(
@@ -304,7 +345,7 @@ index 2d861ed..dc1b1ae 100644
                                  ),
                                ),
                              ),
-@@ -583,9 +748,11 @@ class _TrailViewState extends State<TrailView> {
+@@ -583,9 +784,11 @@ class _TrailViewState extends State<TrailView> {
          ? scheme.onSurface
          : scheme.secondary;
      final key = _keys.putIfAbsent(id, GlobalKey.new);
@@ -319,7 +360,7 @@ index 2d861ed..dc1b1ae 100644
        style: base.copyWith(
          color: draft && widget.state.draft.diagnostics.isNotEmpty
              ? scheme.error
-@@ -594,16 +761,18 @@ class _TrailViewState extends State<TrailView> {
+@@ -594,16 +797,18 @@ class _TrailViewState extends State<TrailView> {
          decorationColor: scheme.onSurface,
          fontStyle: ahead ? FontStyle.italic : null,
        ),
@@ -340,7 +381,7 @@ index 2d861ed..dc1b1ae 100644
        builder: (context, amount, child) => CustomPaint(
          foregroundPainter: _CurrentRing(ink, amount),
          child: child,
-@@ -641,9 +810,24 @@ class _TrailViewState extends State<TrailView> {
+@@ -641,9 +846,24 @@ class _TrailViewState extends State<TrailView> {
      return MouseRegion(
        key: key,
        cursor: SystemMouseCursors.click,
@@ -369,10 +410,10 @@ index 2d861ed..dc1b1ae 100644
          onPointerDown: (_) {
            _pendingTaps.removeWhere((pendingId, _) => pendingId != id);
 diff --git a/app/test/trail/trail_view_test.dart b/app/test/trail/trail_view_test.dart
-index fb49312..f3ea238 100644
+index fb49312..ce86fe8 100644
 --- a/app/test/trail/trail_view_test.dart
 +++ b/app/test/trail/trail_view_test.dart
-@@ -390,6 +390,132 @@ void main() {
+@@ -390,6 +390,130 @@ void main() {
      await tester.pumpWidget(const SizedBox.shrink());
    });
  
@@ -436,8 +477,6 @@ index fb49312..f3ea238 100644
 +    final beforeLeave = tester.widget<FadeTransition>(cardFade).opacity.value;
 +    await mouse.moveTo(const Offset(10, 10));
 +    await tester.pump();
-+    await tester.pump(const Duration(milliseconds: 450));
-+    await tester.pump();
 +    await tester.pump(const Duration(milliseconds: 55));
 +    final duringLeave = tester.widget<FadeTransition>(cardFade).opacity.value;
 +    expect(duringLeave, lessThan(beforeLeave));
@@ -468,9 +507,9 @@ index fb49312..f3ea238 100644
 +    await tester.pump(const Duration(milliseconds: 180));
 +    final button = find.text('Return here ⏎');
 +    final to = tester.getCenter(button);
-+    for (var step = 1; step <= 8; step++) {
-+      await mouse.moveTo(Offset.lerp(from, to, step / 8)!);
-+      await tester.pump(const Duration(milliseconds: 50));
++    for (var step = 1; step <= 20; step++) {
++      await mouse.moveTo(Offset.lerp(from, to, step / 20)!);
++      await tester.pump(const Duration(milliseconds: 120));
 +    }
 +    expect(find.textContaining('revision 2'), findsOneWidget);
 +    await mouse.down(to);

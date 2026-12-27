@@ -274,6 +274,8 @@ void main() {
           matching: find.byType(SingleChildScrollView),
         )
         .first;
+    await tester.ensureVisible(find.byType(OrbitReadingButton));
+    await tester.pumpAndSettle();
     expect(
       tester.getRect(find.byType(OrbitReadingButton)).bottom,
       lessThanOrEqualTo(tester.getRect(readingScroll).bottom),
@@ -322,6 +324,14 @@ void main() {
               .nodes
               .length ==
           beforeGap + 1,
+    );
+    tester.view.physicalSize = const Size(453, 248);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byType(CoordinateDisplay));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byType(CoordinateDisplay)).height,
+      greaterThan(20),
     );
     tester.view.physicalSize = const Size(320, 180);
     await tester.pumpAndSettle();

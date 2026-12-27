@@ -42,6 +42,6 @@ final class MemoryImportCache implements ImportCache {
 }
 
 /// The platform's persistent cache: a directory on the desktop, local storage on the web.
-/// [directory] is required on the desktop and ignored on the web.
+/// On desktop, defaults to the user's workbench directory; ignored on the web.
 ImportCache platformImportCache({String? directory}) =>
     platformCache(directory);

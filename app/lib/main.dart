@@ -8,7 +8,6 @@ import 'preferences/preferences_scope.dart';
 import 'preferences/preferences_store.dart';
 import 'preferences/workbench_theme.dart';
 import 'shell/site_example.dart';
-import 'shell/tool_ports.dart';
 import 'shell/workbench_screen.dart';
 import 'trail/trail_store.dart';
 
@@ -33,7 +32,6 @@ class _WorkbenchAppState extends State<WorkbenchApp> {
     (themes) =>
         LocalPreferencesStore.open(light: themes.light, dark: themes.dark),
   );
-  final _intake = TemporaryIntake();
   late final _trail = widget.trail ?? PersistentTrailStore.platform();
   final _themes = Future.wait([
     OrbitTheme.load(Brightness.light),
@@ -98,7 +96,6 @@ class _WorkbenchAppState extends State<WorkbenchApp> {
               palette: light ? themes.first : themes.last,
               module: widget.module,
               preferences: store,
-              intake: _intake,
               trail: _trail,
             ),
           );

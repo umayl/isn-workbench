@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import '../contracts/workbench.dart';
+import '../intake/intake_service.dart';
+import '../trail/trail_graph.dart' show sameContent, sameModel;
 
 final class WorkbenchController implements WorkbenchSession {
   WorkbenchController._(
@@ -129,6 +131,15 @@ final class WorkbenchController implements WorkbenchSession {
     await _changes.close();
   }
 
+  /// Apply a preview only while the context whose readings were shown is current.
+  Future<void> applyImportAt(ImportPreview preview, TrailContext expected) =>
+      _write(() => _applyImport(preview, expected: expected));
+
+  bool _isCurrent(TrailContext context) =>
+      sameModel(context.model, _displayed.model) &&
+      context.view == _displayed.view &&
+      context.coordinate.key == _selected.key;
+
   Set<String> _staleMarks() {
     final affected = _affected;
     if (affected == null || affected.isEmpty) return const {};
@@ -215,8 +226,19 @@ final class WorkbenchController implements WorkbenchSession {
     _emit();
   }
 
-  Future<void> _applyImport(ImportPreview preview) async {
+  Future<void> _applyImport(
+    ImportPreview preview, {
+    TrailContext? expected,
+  }) async {
     final base = _displayed.model;
+    if (expected != null && !_isCurrent(expected)) {
+      throw StateError('The preview is stale; preview it again');
+    }
+    if (_draft.source != base.source) {
+      throw StateError(
+        'Finish or discard the source draft before applying an import',
+      );
+    }
     if (preview.base != base.id) {
       throw StateError(
         preview.base == null
@@ -241,28 +263,48 @@ final class WorkbenchController implements WorkbenchSession {
       ));
       return;
     }
+    final imports = CoreIntakeService.appliedImports(base, preview);
+    if (identical(imports, base.imports) ||
+        (imports.length == base.imports.length &&
+            imports.asMap().entries.every(
+              (entry) => identical(entry.value, base.imports[entry.key]),
+            ))) {
+      throw StateError('This exact import is already in the study');
+    }
+    final cursor = _trail.cursor;
     await _publishModel(
       (
         study: base.study,
         id: ++_revision,
         source: base.source,
         inputs: base.inputs,
-        imports: List.unmodifiable(_withImport(base.imports, artifact)),
+        imports: imports,
       ),
       TrailKind.modelEdit,
       'Imported $name',
       _draft.generation,
+      requireCurrent: expected == null ? null : () => _isCurrent(expected),
     );
+    if (_trail.cursor == cursor) {
+      throw StateError('The draft changed before the import could be applied');
+    }
   }
 
   Future<void> _applySolver(SolverPreview preview) async {
     final base = _displayed.model;
-    if (preview.request.context.model.id != base.id) {
-      throw StateError('This solver was previewed for another revision');
+    final original = preview.request.context;
+    if (!_isCurrent(original) || _draft.source != base.source) {
+      throw StateError(
+        'The study, view, coordinate or draft changed; preview again',
+      );
     }
     if (_hasErrors(preview.diagnostics)) {
       throw StateError('This solver preview has errors');
     }
+    if (sameContent(base, preview.after.request.context.model)) {
+      throw StateError('This solver would not change the study');
+    }
+    final cursor = _trail.cursor;
     await _publishModel(
       (
         study: base.study,
@@ -274,32 +316,17 @@ final class WorkbenchController implements WorkbenchSession {
       TrailKind.modelEdit,
       'Solved with ${_documentName(preview.request.solver.source)}',
       _draft.generation,
+      requireCurrent: () => _isCurrent(original),
     );
+    if (_trail.cursor == cursor) {
+      throw StateError('The draft changed before the solver could be applied');
+    }
   }
 
   static String _documentName(ImportSource source) => switch (source) {
     PinnedRepositoryFile(:final path) => path.split('/').last,
     LocalImportFile(:final name) => name,
   };
-
-  /// [imports] with [artifact] appended, or replacing the same repository path at another
-  /// commit; unchanged when [artifact] is already there.
-  static List<ImportArtifact> _withImport(
-    List<ImportArtifact> imports,
-    ImportArtifact artifact,
-  ) {
-    bool same(ImportSource a, ImportSource b) => switch ((a, b)) {
-      (
-        PinnedRepositoryFile(:final owner, :final repository, :final path),
-        PinnedRepositoryFile b,
-      ) =>
-        owner == b.owner && repository == b.repository && path == b.path,
-      (LocalImportFile(:final name), LocalImportFile b) => name == b.name,
-      _ => false,
-    };
-    final at = imports.indexWhere((a) => same(a.source, artifact.source));
-    return at < 0 ? [...imports, artifact] : ([...imports]..[at] = artifact);
-  }
 
   Future<void> _chooseView(ViewState view) async {
     if (view == _displayed.view) {
@@ -406,6 +433,7 @@ final class WorkbenchController implements WorkbenchSession {
     String label,
     int generation, {
     TrailId? reverts,
+    bool Function()? requireCurrent,
   }) async {
     while (!_closed && generation == _draft.generation) {
       final context = (
@@ -419,6 +447,9 @@ final class WorkbenchController implements WorkbenchSession {
       } catch (_) {
         if (_closed || generation != _draft.generation) return;
         if (context.coordinate.key != _selected.key) continue;
+        if (requireCurrent != null && !requireCurrent()) {
+          throw StateError('The preview is stale; preview it again');
+        }
         rethrow;
       }
       if (_closed || generation != _draft.generation) return;

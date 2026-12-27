@@ -147,6 +147,8 @@ on the canvas, and the editor links to its errors.
 The trail keeps model edits and observations across reloads in this
 browser. Undo appends a reversing edit; trail return restores a node
 without erasing later choices. Opening a pinned site example starts a
-fresh trail. The full trail view, editor, repository intake, solvers,
-and Settings are not yet connected. See [the contract](WORKBENCH-CONTRACT.md)
+fresh trail. Study › Import previews library or data files, including pinned
+GitHub revisions. In the source editor, select a call and use Edit › Solve
+with selected call to preview its source and readings before applying.
+View and theme intake are not yet connected. See [the contract](WORKBENCH-CONTRACT.md)
 for the site handoff, ownership, and acceptance journey.

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../contracts/workbench.dart';
+import '../trail/trail_graph.dart' show sameModel;
 import 'intake_issue.dart';
 import 'intake_service.dart';
 import 'local_files.dart';
@@ -25,7 +26,8 @@ String _applyLabel(ImportDestination destination) => switch (destination) {
 String originLabel(ImportSource source) => switch (source) {
   PinnedRepositoryFile() => formatPinned(source),
   LocalImportFile(:final name, :final contentId) =>
-    '$name · local read-only copy · ${contentId.substring(0, 19)}…',
+    '$name · local read-only copy · '
+        '${contentId.length <= 19 ? contentId : '${contentId.substring(0, 19)}…'}',
 };
 
 /// Opens the one intake (§75 B): choose a destination, then a GitHub link or a file. The preview
@@ -39,9 +41,14 @@ Future<void> showIntake(
   LocalFiles? files,
   List<PickedFile> dropped = const [],
   SourceRange? target,
+  List<ImportDestination> destinations = ImportDestination.values,
 }) => showDialog<void>(
   context: context,
+  barrierColor: Colors.transparent,
   builder: (context) => Dialog(
+    shape: RoundedRectangleBorder(
+      side: BorderSide(color: Theme.of(context).dividerColor),
+    ),
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 720, maxHeight: 720),
       child: IntakeSheet(
@@ -51,6 +58,7 @@ Future<void> showIntake(
         files: files ?? localFiles,
         dropped: dropped,
         target: target,
+        destinations: destinations,
       ),
     ),
   ),
@@ -65,6 +73,7 @@ class IntakeSheet extends StatefulWidget {
     required this.files,
     this.dropped = const [],
     this.target,
+    this.destinations = ImportDestination.values,
   });
 
   final IntakeService service;
@@ -73,6 +82,7 @@ class IntakeSheet extends StatefulWidget {
   final LocalFiles files;
   final List<PickedFile> dropped;
   final SourceRange? target;
+  final List<ImportDestination> destinations;
 
   @override
   State<IntakeSheet> createState() => _IntakeSheetState();
@@ -85,14 +95,25 @@ class _IntakeSheetState extends State<IntakeSheet> {
   late List<PickedFile> _files = widget.dropped;
   PickedFile? _file;
   ImportPreview? _preview;
+  TrailContext? _previewContext;
+  ({ReadFrame before, ReadFrame after})? _readings;
   String? _problem;
   bool _busy = false;
   int _request = 0;
 
+  void _invalidate() {
+    ++_request;
+    _busy = false;
+    _preview = null;
+    _previewContext = null;
+    _readings = null;
+    _problem = null;
+  }
+
   @override
   void initState() {
     super.initState();
-    _file = _files.firstOrNull;
+    _file = _files.length == 1 ? _files.first : null;
   }
 
   @override
@@ -121,20 +142,37 @@ class _IntakeSheetState extends State<IntakeSheet> {
       _preview = null;
     });
     try {
+      final study = widget.study();
       final preview = await widget.service.previewImport((
         destination: destination,
         repositoryLink: link.isEmpty ? null : Uri.parse(link),
         localFile: link.isEmpty ? file : null,
         target: widget.target,
-      ), widget.study());
+      ), study);
+      ({ReadFrame before, ReadFrame after})? readings;
+      if (widget.service case final CoreIntakeService service
+          when (destination == ImportDestination.library ||
+                  destination == ImportDestination.data) &&
+              !preview.diagnostics.any(
+                (d) => d.severity == DiagnosticSeverity.error,
+              )) {
+        readings = await service.previewImportReadings(preview, study);
+      }
       if (!mounted || request != _request) return;
-      setState(() => _preview = preview);
+      setState(() {
+        _preview = preview;
+        _previewContext = study;
+        _readings = readings;
+      });
     } on IntakeIssue catch (issue) {
       if (!mounted || request != _request) return;
       setState(() => _problem = issue.message);
     } on FormatException catch (error) {
       if (!mounted || request != _request) return;
       setState(() => _problem = 'That link cannot be read: ${error.message}');
+    } on Object catch (error) {
+      if (!mounted || request != _request) return;
+      setState(() => _problem = 'Could not preview this import: $error');
     } finally {
       if (mounted && request == _request) setState(() => _busy = false);
     }
@@ -150,8 +188,9 @@ class _IntakeSheetState extends State<IntakeSheet> {
     }
     if (!mounted || chosen.isEmpty) return;
     setState(() {
+      _invalidate();
       _files = chosen;
-      _file = chosen.first;
+      _file = chosen.length == 1 ? chosen.first : null;
       _link.clear();
       _preview = null;
     });
@@ -170,6 +209,7 @@ class _IntakeSheetState extends State<IntakeSheet> {
         return;
       }
       setState(() {
+        _invalidate();
         _files = [opened];
         _file = opened;
         _link.clear();
@@ -183,7 +223,17 @@ class _IntakeSheetState extends State<IntakeSheet> {
 
   Future<void> _apply(ImportPreview preview) async {
     try {
-      CoreIntakeService.requireCurrent(preview.base, widget.study().model);
+      final current = widget.study();
+      final captured = _previewContext!;
+      CoreIntakeService.requireCurrent(preview.base, current.model);
+      if (!sameModel(captured.model, current.model) ||
+          captured.view != current.view ||
+          captured.coordinate.key != current.coordinate.key) {
+        throw const IntakeIssue(
+          IntakeProblem.stale,
+          'The study, view or coordinate changed. Preview it again.',
+        );
+      }
     } on IntakeIssue catch (issue) {
       setState(() {
         _problem = issue.message;
@@ -211,7 +261,15 @@ class _IntakeSheetState extends State<IntakeSheet> {
     final preview = _preview;
     final blocked =
         preview == null ||
-        preview.diagnostics.any((d) => d.severity == DiagnosticSeverity.error);
+        preview.diagnostics.any(
+          (d) =>
+              d.severity == DiagnosticSeverity.error ||
+              d.code == 'import-present',
+        ) ||
+        (_readings?.after.diagnostics.any(
+              (d) => d.severity == DiagnosticSeverity.error,
+            ) ??
+            false);
     return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -219,106 +277,120 @@ class _IntakeSheetState extends State<IntakeSheet> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text('Import', style: theme.textTheme.titleLarge),
-          if (widget.target case final target?)
-            Text(
-              'Import here: ${target.document} at ${target.start}',
-              style: theme.textTheme.bodySmall,
-            ),
           const SizedBox(height: 12),
-          Text('Where it goes', style: theme.textTheme.labelLarge),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final destination in ImportDestination.values)
-                ChoiceChip(
-                  label: Text(destinationLabel(destination)),
-                  selected: _destination == destination,
-                  onSelected: (_) => setState(() {
-                    _destination = destination;
-                    _preview = null;
-                  }),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _link,
-                  decoration: const InputDecoration(
-                    labelText: 'GitHub link',
-                    hintText:
-                        'https://github.com/owner/repo/blob/main/path.isn',
-                  ),
-                  onChanged: (_) => setState(() => _preview = null),
-                  onSubmitted: (_) => _previewNow(),
-                ),
-              ),
-              if (widget.files.canChoose) ...[
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: _busy ? null : _choose,
-                  child: const Text('Choose file…'),
-                ),
-              ],
-            ],
-          ),
-          if (widget.files.canOpenPaths)
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _path,
-                    decoration: const InputDecoration(
-                      labelText: 'Or a file path on this computer',
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (widget.target case final target?)
+                    Text(
+                      'Import here: ${target.document} at ${target.start}',
+                      style: theme.textTheme.bodySmall,
                     ),
-                    onSubmitted: (_) => _openPath(),
+                  Text('Where it goes', style: theme.textTheme.labelLarge),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final destination in widget.destinations)
+                        Semantics(
+                          selected: _destination == destination,
+                          child: TextButton(
+                            style: TextButton.styleFrom(
+                              shape: const RoundedRectangleBorder(),
+                            ),
+                            onPressed: () => setState(() {
+                              _invalidate();
+                              _destination = destination;
+                            }),
+                            child: Text(
+                              '${_destination == destination ? '● ' : ''}${destinationLabel(destination)}',
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: _busy ? null : _openPath,
-                  child: const Text('Open path'),
-                ),
-              ],
-            ),
-          if (_files.length > 1)
-            DropdownButton<PickedFile>(
-              value: _file,
-              isExpanded: true,
-              items: [
-                for (final file in _files)
-                  DropdownMenuItem(value: file, child: Text(file.name)),
-              ],
-              onChanged: (file) => setState(() {
-                _file = file;
-                _preview = null;
-              }),
-            )
-          else if (_file case final file? when _link.text.trim().isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text('File: ${file.name}'),
-            ),
-          const SizedBox(height: 12),
-          if (_problem case final problem?)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                problem,
-                style: TextStyle(color: theme.colorScheme.error),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _link,
+                    decoration: const InputDecoration(labelText: 'GitHub link'),
+                    onChanged: (_) => setState(_invalidate),
+                    onSubmitted: (_) => _previewNow(),
+                  ),
+                  if (widget.files.canChoose)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          shape: const RoundedRectangleBorder(),
+                        ),
+                        onPressed: _busy ? null : _choose,
+                        child: const Text('Choose file…'),
+                      ),
+                    ),
+                  if (widget.files.canOpenPaths)
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        TextField(
+                          controller: _path,
+                          decoration: const InputDecoration(
+                            labelText: 'Or a file path on this computer',
+                          ),
+                          onSubmitted: (_) => _openPath(),
+                        ),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            shape: const RoundedRectangleBorder(),
+                          ),
+                          onPressed: _busy ? null : _openPath,
+                          child: const Text('Open path'),
+                        ),
+                      ],
+                    ),
+                  if (_files.length > 1)
+                    DropdownButton<PickedFile>(
+                      value: _file,
+                      isExpanded: true,
+                      hint: const Text('Choose a file'),
+                      items: [
+                        for (final file in _files)
+                          DropdownMenuItem(value: file, child: Text(file.name)),
+                      ],
+                      onChanged: (file) => setState(() {
+                        _invalidate();
+                        _file = file;
+                      }),
+                    )
+                  else if (_file case final file?
+                      when _link.text.trim().isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text('File: ${file.name}'),
+                    ),
+                  const SizedBox(height: 12),
+                  if (_problem case final problem?)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        problem,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ),
+                  if (_busy)
+                    Semantics(
+                      liveRegion: true,
+                      child: const Text('Resolving and checking…'),
+                    ),
+                  if (preview != null)
+                    _PreviewView(preview: preview, readings: _readings),
+                ],
               ),
             ),
-          if (_busy)
-            Semantics(
-              liveRegion: true,
-              child: const Text('Resolving and checking…'),
-            ),
-          if (preview != null) Flexible(child: _PreviewView(preview: preview)),
+          ),
           const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
             children: [
               TextButton(
                 onPressed: () => Navigator.of(context).pop(),
@@ -326,12 +398,18 @@ class _IntakeSheetState extends State<IntakeSheet> {
               ),
               const SizedBox(width: 8),
               if (preview == null)
-                FilledButton(
+                TextButton(
+                  style: TextButton.styleFrom(
+                    shape: const RoundedRectangleBorder(),
+                  ),
                   onPressed: _busy ? null : _previewNow,
                   child: const Text('Preview'),
                 )
               else
-                FilledButton(
+                TextButton(
+                  style: TextButton.styleFrom(
+                    shape: const RoundedRectangleBorder(),
+                  ),
                   onPressed: _busy || blocked ? null : () => _apply(preview),
                   child: Text(_applyLabel(preview.artifact.destination)),
                 ),
@@ -344,9 +422,10 @@ class _IntakeSheetState extends State<IntakeSheet> {
 }
 
 class _PreviewView extends StatelessWidget {
-  const _PreviewView({required this.preview});
+  const _PreviewView({required this.preview, required this.readings});
 
   final ImportPreview preview;
+  final ({ReadFrame before, ReadFrame after})? readings;
 
   @override
   Widget build(BuildContext context) {
@@ -359,12 +438,12 @@ class _PreviewView extends StatelessWidget {
           'Destination: ${destinationLabel(artifact.destination)}',
           style: theme.textTheme.labelLarge,
         ),
-        SelectableText('Origin: ${originLabel(artifact.source)}'),
+        PreviewText('Origin: ${originLabel(artifact.source)}'),
         Text(
           preview.base == null
               ? 'Goes to app preferences, not the study.'
-              : 'Checked against revision ${preview.base}. Nothing is applied yet; '
-                    'nothing is sent anywhere.',
+              : 'Checked against revision ${preview.base}. Preview runs locally; '
+                    'nothing is applied yet.',
           style: theme.textTheme.bodySmall,
         ),
         for (final d in preview.diagnostics)
@@ -377,18 +456,27 @@ class _PreviewView extends StatelessWidget {
                   : null,
             ),
           ),
-        const SizedBox(height: 8),
-        Flexible(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border.all(color: theme.dividerColor),
+        if (readings case final pair?) ...[
+          const SizedBox(height: 8),
+          ReadingComparison(before: pair.before, after: pair.after),
+          for (final diagnostic in pair.after.diagnostics.where(
+            (d) => d.severity == DiagnosticSeverity.error,
+          ))
+            Text(
+              diagnostic.message,
+              style: TextStyle(color: theme.colorScheme.error),
             ),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(8),
-              child: SelectableText(
-                artifact.content,
-                style: const TextStyle(fontFamily: 'VictorMono', fontSize: 12),
-              ),
+        ],
+        const SizedBox(height: 8),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border.all(color: theme.dividerColor),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: PreviewText(
+              artifact.content,
+              style: const TextStyle(fontFamily: 'VictorMono', fontSize: 12),
             ),
           ),
         ),
@@ -479,28 +567,17 @@ class _IntakeDropRegionState extends State<IntakeDropRegion> {
 /// "Solve with…" (§75 D): the call's source before and after, and the readings before and
 /// after on the same coordinate. Apply is one model edit; the step width is never defaulted.
 class SolverPreviewView extends StatelessWidget {
-  const SolverPreviewView({
-    super.key,
-    required this.preview,
-    required this.onApply,
-    required this.onCancel,
-  });
+  const SolverPreviewView({super.key, required this.preview});
 
   final SolverPreview preview;
-  final VoidCallback onApply;
-  final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final source = preview.request.context.model.source;
     final (removed, added) = changedLines(source, preview.proposedSource);
-    final names = {
-      ...preview.before.readings.keys,
-      ...preview.after.readings.keys,
-    }.toList()..sort();
     final mono = const TextStyle(fontFamily: 'VictorMono', fontSize: 12);
-    final errors = preview.after.diagnostics
+    final errors = preview.diagnostics
         .where((d) => d.severity == DiagnosticSeverity.error)
         .toList();
     return Column(
@@ -516,43 +593,90 @@ class SolverPreviewView extends StatelessWidget {
           style: theme.textTheme.bodySmall,
         ),
         const SizedBox(height: 8),
-        for (final line in removed) Text('− $line', style: mono),
-        for (final line in added) Text('+ $line', style: mono),
+        const Text('Changed lines'),
+        for (final line in removed) PreviewText('− $line', style: mono),
+        for (final line in added) PreviewText('+ $line', style: mono),
+        if (removed.isEmpty && added.isEmpty)
+          const Text('The call source is unchanged.'),
+        if (sameModel(
+          preview.request.context.model,
+          preview.after.request.context.model,
+        ))
+          const Text('This would not change the study.'),
         const SizedBox(height: 8),
-        Table(
-          columnWidths: const {0: IntrinsicColumnWidth()},
-          children: [
-            const TableRow(children: [Text(''), Text('Before'), Text('After')]),
-            for (final name in names)
-              TableRow(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: Text(name),
-                  ),
-                  Text(preview.before.readings[name]?.display ?? '—'),
-                  Text(preview.after.readings[name]?.display ?? '—'),
-                ],
-              ),
-          ],
-        ),
+        ReadingComparison(before: preview.before, after: preview.after),
+        const SizedBox(height: 8),
+        const Text('Source before'),
+        PreviewText(source, style: mono),
+        const SizedBox(height: 8),
+        const Text('Source after'),
+        PreviewText(preview.proposedSource, style: mono),
+        for (final d in preview.before.diagnostics.where(
+          (d) => d.severity == DiagnosticSeverity.error,
+        ))
+          Text(
+            'Before: ${d.message}',
+            style: TextStyle(color: theme.colorScheme.error),
+          ),
         for (final d in errors)
           Text(d.message, style: TextStyle(color: theme.colorScheme.error)),
-        const SizedBox(height: 12),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            TextButton(onPressed: onCancel, child: const Text('Cancel')),
-            const SizedBox(width: 8),
-            FilledButton(
-              onPressed: errors.isEmpty ? onApply : null,
-              child: const Text('Apply Model Edit'),
-            ),
-          ],
-        ),
       ],
     );
   }
+}
+
+class ReadingComparison extends StatelessWidget {
+  const ReadingComparison({
+    super.key,
+    required this.before,
+    required this.after,
+  });
+  final ReadFrame before;
+  final ReadFrame after;
+
+  String _reading(ReadingValue? value) {
+    if (value == null) return 'Not read';
+    if (value.kind == ReadingKind.value && value.display.isNotEmpty) {
+      return value.display;
+    }
+    return value.display.isEmpty
+        ? value.kind.name
+        : '${value.kind.name}: ${value.display}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final names = {...before.readings.keys, ...after.readings.keys}.toList()
+      ..sort();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Readings at ${before.request.context.coordinate.display}'),
+        if (names.isEmpty) const Text('No readings available.'),
+        for (final name in names)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: PreviewText(
+              '$name  ·  Before: ${_reading(before.readings[name])}  →  After: ${_reading(after.readings[name])}',
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Keeps preview text selectable while exposing its full value to web semantics.
+class PreviewText extends StatelessWidget {
+  const PreviewText(this.text, {super.key, this.style});
+
+  final String text;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: text,
+    child: ExcludeSemantics(child: SelectableText(text, style: style)),
+  );
 }
 
 /// The lines that differ between [before] and [after], after the shared start and end.

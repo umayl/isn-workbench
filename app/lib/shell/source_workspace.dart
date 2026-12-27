@@ -19,6 +19,7 @@ class SourceWorkspace extends StatefulWidget {
     required this.onEdit,
     required this.onUndo,
     required this.focusNode,
+    this.onSolve,
     this.typographyScale = 1,
     this.module,
     this.semantics,
@@ -30,6 +31,7 @@ class SourceWorkspace extends StatefulWidget {
   final ValueChanged<String> onEdit;
   final VoidCallback onUndo;
   final FocusNode focusNode;
+  final ValueChanged<SourceRange>? onSolve;
   final double typographyScale;
   final String? module;
   final SourceSemantics? semantics;
@@ -212,22 +214,33 @@ class _SourceWorkspaceState extends State<SourceWorkspace> {
                     ),
                   ),
                 ),
-                ListenableBuilder(
-                  listenable: widget.focusNode,
-                  builder: (context, child) => widget.focusNode.hasFocus
-                      ? MenuAnchor(
-                          menuChildren: [
-                            MenuItemButton(
-                              onPressed: widget.onUndo,
-                              child: const Text('Undo model edit'),
-                            ),
-                          ],
-                          builder: (context, menu, child) => TextButton(
-                            onPressed: menu.isOpen ? menu.close : menu.open,
-                            child: const Text('Edit ▾'),
-                          ),
-                        )
-                      : const SizedBox(height: 40),
+                MenuAnchor(
+                  menuChildren: [
+                    MenuItemButton(
+                      onPressed: widget.onUndo,
+                      child: const Text('Undo model edit'),
+                    ),
+                    MenuItemButton(
+                      onPressed:
+                          widget.onSolve == null ||
+                              !value.selection.isValid ||
+                              value.selection.isCollapsed ||
+                              draft.source !=
+                                  widget.state.displayed.model.source
+                          ? null
+                          : () => widget.onSolve!((
+                              document:
+                                  '${widget.state.displayed.model.study}:${widget.state.displayed.model.id}',
+                              start: value.selection.start,
+                              end: value.selection.end,
+                            )),
+                      child: const Text('Solve with selected call…'),
+                    ),
+                  ],
+                  builder: (context, menu, child) => TextButton(
+                    onPressed: menu.isOpen ? menu.close : menu.open,
+                    child: const Text('Edit ▾'),
+                  ),
                 ),
               ],
             ),

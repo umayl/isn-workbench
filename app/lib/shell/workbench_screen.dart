@@ -7,6 +7,9 @@ import 'package:flutter/services.dart';
 import '../canvas/falling_ball.dart';
 import '../canvas/orbit_instrument.dart';
 import '../contracts/workbench.dart';
+import '../intake/intake_sheet.dart';
+import '../intake/runtime.dart';
+import '../intake/solver_sheet.dart';
 import '../orbit_theme.dart';
 import '../preferences/preferences_scope.dart';
 import '../preferences/preferences_store.dart';
@@ -41,14 +44,14 @@ class WorkbenchScreen extends StatefulWidget {
     super.key,
     required this.palette,
     required this.preferences,
-    required this.intake,
+    this.intake,
     required this.trail,
     this.module,
   });
 
   final OrbitTheme palette;
   final PreferencesStore preferences;
-  final IntakeService intake;
+  final IntakeService? intake;
   final TrailStore trail;
   final String? module;
 
@@ -76,6 +79,8 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   final _studyControl = FocusNode(debugLabel: 'Study menu');
   final _viewAnchor = GlobalKey();
   ShellBridgeEngine? _engine;
+  IntakeRuntime? _intakeRuntime;
+  IntakeService? _intakeService;
   WorkbenchController? _controller;
   StreamSubscription<WorkbenchState>? _subscription;
   ExampleLink? _exampleLink;
@@ -115,10 +120,14 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       _problem = null;
     });
     ShellBridgeEngine? pending;
+    IntakeRuntime? pendingIntake;
     try {
       await _subscription?.cancel();
       await _controller?.close();
       await _engine?.close();
+      await _intakeRuntime?.close();
+      _intakeRuntime = null;
+      _intakeService = null;
       if (!mounted) return;
       final address = Uri.base;
       _exampleLink = ExampleLink.fromUri(address);
@@ -161,11 +170,22 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         await pending.close();
         return;
       }
+      final intake =
+          widget.intake ??
+          (pendingIntake = await IntakeRuntime.open(
+            module: widget.module,
+            queries: site == null
+                ? const {
+                    'height': 'height({coordinate})',
+                    'seen': 'seen({coordinate})',
+                  }
+                : {site.readingQuery: site.readingQuery},
+          )).service;
       final controller = await WorkbenchController.open(
         engine: pending,
         trail: widget.trail,
         initial: initial,
-        intake: widget.intake,
+        intake: intake,
         initialLabel: site == null
             ? 'Opened study'
             : 'Opened ${site.title} @ ${site.revision.substring(0, 12)}',
@@ -173,9 +193,12 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       if (!mounted) {
         await controller.close();
         await pending.close();
+        await pendingIntake?.close();
         return;
       }
       _engine = pending;
+      _intakeRuntime = pendingIntake;
+      _intakeService = intake;
       _subscription = controller.changes.listen(_update);
       setState(() {
         _controller = controller;
@@ -186,6 +209,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       _update(controller.state);
     } on Object catch (error) {
       await pending?.close();
+      await pendingIntake?.close();
       if (mounted) {
         setState(() {
           _opening = false;
@@ -341,6 +365,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     unawaited(_subscription?.cancel());
     unawaited(_controller?.close());
     unawaited(_engine?.close());
+    unawaited(_intakeRuntime?.close());
     _slider.dispose();
     _editor.dispose();
     _studyControl.dispose();
@@ -578,6 +603,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     module: widget.module,
     onEdit: (source) => unawaited(_send(EditSource(source))),
     onUndo: () => _command(_StudyCommand.undo),
+    onSolve: _solve,
   );
 
   void _showSource() {
@@ -1195,67 +1221,43 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     );
   }
 
-  void _intake({ImportDestination destination = ImportDestination.data}) {
-    final state = _state;
-    if (state == null) return;
-    final input = TextEditingController();
-    var target = destination;
+  void _intake() {
+    final service = _intakeService;
+    final controller = _controller;
+    if (service == null || controller == null) return;
     unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (context) => StatefulBuilder(
-          builder: (context, update) => AlertDialog(
-            title: const Text('Import'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButton<ImportDestination>(
-                  value: target,
-                  items: [
-                    for (final item in ImportDestination.values)
-                      DropdownMenuItem(value: item, child: Text(item.name)),
-                  ],
-                  onChanged: (item) => update(() => target = item!),
-                ),
-                TextField(
-                  controller: input,
-                  decoration: const InputDecoration(labelText: 'GitHub link'),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              TextButton(
-                onPressed: () async {
-                  try {
-                    final preview = await widget.intake.previewImport((
-                      destination: target,
-                      repositoryLink: Uri.tryParse(input.text),
-                      localFile: null,
-                      target: null,
-                    ), state.displayed);
-                    final error = preview.diagnostics
-                        .where((d) => d.severity == DiagnosticSeverity.error)
-                        .firstOrNull;
-                    if (error != null) {
-                      if (mounted) setState(() => _problem = error.message);
-                    } else if (preview.base != null) {
-                      await _send(ApplyImport(preview));
-                    }
-                  } on Object catch (error) {
-                    if (mounted) setState(() => _problem = '$error');
-                  }
-                  if (context.mounted) Navigator.pop(context);
-                },
-                child: const Text('Preview'),
-              ),
-            ],
-          ),
-        ),
-      ).whenComplete(input.dispose),
+      showIntake(
+        context,
+        service: service,
+        study: () => _intakeContext(controller),
+        destinations: const [ImportDestination.library, ImportDestination.data],
+        onApply: (preview) =>
+            controller.applyImportAt(preview, _intakeContext(controller)),
+      ),
+    );
+  }
+
+  void _solve(SourceRange call) {
+    final service = _intakeService;
+    final controller = _controller;
+    if (service == null || controller == null) return;
+    unawaited(
+      showSolver(
+        context,
+        service: service,
+        study: () => _intakeContext(controller),
+        call: call,
+        onApply: (preview) => controller.dispatch(ApplySolver(preview)),
+      ),
+    );
+  }
+
+  TrailContext _intakeContext(WorkbenchController controller) {
+    final state = controller.state;
+    return (
+      model: state.displayed.model,
+      view: state.displayed.view,
+      coordinate: state.selected,
     );
   }
 }

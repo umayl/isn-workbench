@@ -162,6 +162,33 @@ void main() {
       );
     });
 
+    test('tries a longer branch when an existing shorter ref has no file', () async {
+      Future<FetchResponse> fetch(
+        Uri url, {
+        Map<String, String> headers = const {},
+      }) async {
+        if (url.host == 'api.github.com') {
+          if (url.path.endsWith('/commits/main')) {
+            return (status: 200, body: _sha);
+          }
+          if (url.path.endsWith('/commits/main%2Ffeature')) {
+            return (status: 200, body: _other);
+          }
+          return (status: 404, body: '');
+        }
+        return url.path == '/o/r/$_other/lib/euler.isn'
+            ? (status: 200, body: 'euler: 1\n')
+            : (status: 404, body: '');
+      }
+
+      final resolver = RepositoryResolver(fetch: fetch, cache: MemoryImportCache());
+      final (file, content) = await resolver.resolve(parseRepositoryLink(
+        Uri.parse('https://github.com/o/r/blob/main/feature/lib/euler.isn'),
+      )!);
+      expect(formatPinned(file), 'o/r/lib/euler.isn@$_other');
+      expect(content, 'euler: 1\n');
+    });
+
     test('report not found, rate limits and updates without applying them', () async {
       Future<FetchResponse> fetch(Uri url, {Map<String, String> headers = const {}}) async {
         if (url.path.contains('limited')) return (status: 403, body: '');

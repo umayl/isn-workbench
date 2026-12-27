@@ -185,6 +185,30 @@ void main() {
       },
     );
 
+    test(
+      'compares the unchanged and imported models at the same coordinate',
+      () async {
+        final study = contextOf('level: gain\n', at: '2');
+        final preview = await service.previewImport((
+          destination: ImportDestination.library,
+          repositoryLink: null,
+          localFile: (name: 'gain.isn', content: 'gain: 7\n'),
+          target: null,
+        ), study);
+        final comparison = await service.previewImportReadings(preview, study);
+        expect(comparison.before.request.context.model.imports, isEmpty);
+        expect(
+          comparison.after.request.context.model.imports.single.content,
+          'gain: 7\n',
+        );
+        expect(comparison.before.request.context.coordinate, study.coordinate);
+        expect(comparison.after.request.context.coordinate, study.coordinate);
+        expect(comparison.before.readings['level']?.display, isNot('7'));
+        expect(comparison.after.readings['level']?.display, '7');
+        expect(study.model.imports, isEmpty);
+      },
+    );
+
     test('an update replaces the same path in its layer position', () async {
       final old = (
         source: PinnedRepositoryFile('umayl', 'lib', 'solvers/euler.isn', _sha),
@@ -388,6 +412,36 @@ void main() {
       // The study itself is unchanged until ApplySolver.
       expect(context.model.source, _study);
     });
+
+    test('rejects a selected range from a different document', () async {
+      await expectLater(
+        preview(
+          'midpoint',
+          at: (document: 'other:1', start: call.start, end: call.end),
+        ),
+        throwsA(_issue(IntakeProblem.wrongKind)),
+      );
+    });
+
+    test(
+      'a newer revision of the same solver file replaces its layer',
+      () async {
+        final replacement = (
+          source: PinnedRepositoryFile('umayl', 'lib', 'euler.isn', _newer),
+          destination: ImportDestination.library,
+          content: _midpoint,
+        );
+        final result = await service.previewSolver((
+          context: context,
+          call: call,
+          solver: replacement,
+          stream: 'midpoint',
+          arguments: const {},
+        ));
+        expect(result.after.request.context.model.imports, hasLength(1));
+        expect(result.after.request.context.model.imports.single, replacement);
+      },
+    );
 
     test('an input the user names replaces what the call writes', () async {
       expect(

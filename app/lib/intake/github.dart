@@ -81,6 +81,7 @@ final class RepositoryResolver {
       return (file, await contents(file));
     }
     // A branch may contain `/`: try the shortest ref first, as GitHub's own URLs are ambiguous.
+    IntakeIssue? missingFile;
     for (var split = 1; split < rest.length; split++) {
       final ref = rest.take(split).join('/');
       final sha = await _commitOf(link.owner, link.repository, ref);
@@ -91,8 +92,14 @@ final class RepositoryResolver {
         rest.skip(split).join('/'),
         sha,
       );
-      return (file, await contents(file));
+      try {
+        return (file, await contents(file));
+      } on IntakeIssue catch (issue) {
+        if (issue.problem != IntakeProblem.notFound) rethrow;
+        missingFile = issue;
+      }
     }
+    if (missingFile != null) throw missingFile;
     throw IntakeIssue(
       IntakeProblem.notFound,
       'No branch, tag or commit of ${link.owner}/${link.repository} matches this link.',
@@ -122,10 +129,7 @@ final class RepositoryResolver {
     }
     _expectOk(response, key);
     if (response.body.contains('\u0000')) {
-      throw IntakeIssue(
-        IntakeProblem.wrongKind,
-        '$key is not text.',
-      );
+      throw IntakeIssue(IntakeProblem.wrongKind, '$key is not text.');
     }
     await cache.write(key, response.body);
     return response.body;
@@ -134,14 +138,15 @@ final class RepositoryResolver {
   /// The newest commit touching [file]'s path on the repository's default branch, if it is not
   /// the pinned one. An update is only ever offered, never applied (§75 F).
   Future<PinnedRepositoryFile?> updateFor(PinnedRepositoryFile file) async {
-    final url = api.resolve(
-      'repos/${file.owner}/${file.repository}/commits',
-    ).replace(queryParameters: {'path': file.path, 'per_page': '1'});
+    final url = api
+        .resolve('repos/${file.owner}/${file.repository}/commits')
+        .replace(queryParameters: {'path': file.path, 'per_page': '1'});
     final FetchResponse response;
     try {
-      response = await fetch(url, headers: const {
-        'Accept': 'application/vnd.github+json',
-      });
+      response = await fetch(
+        url,
+        headers: const {'Accept': 'application/vnd.github+json'},
+      );
     } on FetchOffline {
       throw const IntakeIssue(
         IntakeProblem.offline,
@@ -163,9 +168,10 @@ final class RepositoryResolver {
     );
     final FetchResponse response;
     try {
-      response = await fetch(url, headers: const {
-        'Accept': 'application/vnd.github.sha',
-      });
+      response = await fetch(
+        url,
+        headers: const {'Accept': 'application/vnd.github.sha'},
+      );
     } on FetchOffline {
       throw IntakeIssue(
         IntakeProblem.offline,

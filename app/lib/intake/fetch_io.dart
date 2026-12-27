@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'content_id.dart';
 import 'fetch.dart';
+import '../preferences/preferences_storage_io.dart' show preferencesDirectory;
 
 Future<FetchResponse> fetchPlatform(
   Uri url, {
@@ -27,10 +28,11 @@ Future<FetchResponse> fetchPlatform(
 }
 
 ImportCache platformCache(String? directory) {
-  if (directory == null) {
-    throw ArgumentError.notNull('directory');
-  }
-  return _DirectoryCache(Directory(directory));
+  final root = preferencesDirectory();
+  final path =
+      directory ??
+      (root == null ? null : '${root.path}${Platform.pathSeparator}imports');
+  return path == null ? MemoryImportCache() : _DirectoryCache(Directory(path));
 }
 
 final class _DirectoryCache implements ImportCache {
@@ -38,8 +40,9 @@ final class _DirectoryCache implements ImportCache {
 
   final Directory root;
 
-  File _file(String key) =>
-      File('${root.path}${Platform.pathSeparator}${contentIdOf(key).substring(7)}');
+  File _file(String key) => File(
+    '${root.path}${Platform.pathSeparator}${contentIdOf(key).substring(7)}',
+  );
 
   @override
   Future<String?> read(String key) async {

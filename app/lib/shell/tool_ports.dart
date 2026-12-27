@@ -5,7 +5,11 @@ import 'package:isn_core/isn_core.dart';
 
 import '../canvas/scope_arc.dart';
 import '../contracts/workbench.dart';
+import '../intake/intake_issue.dart';
+import '../intake/intake_service.dart';
+import '../intake/layers.dart';
 import '../study/coordinate_query.dart';
+import '../study/engine.dart';
 import '../study/reading_notation.dart';
 
 typedef _Json = Map<String, dynamic>;
@@ -37,6 +41,7 @@ final class ShellBridgeEngine implements StudyEngine {
     this._readingQuery,
     this._alsoRead,
     this._queries,
+    this._module,
   );
 
   static Future<ShellBridgeEngine> open(
@@ -58,6 +63,7 @@ final class ShellBridgeEngine implements StudyEngine {
       readingQuery,
       alsoRead,
       Map.unmodifiable(queries),
+      module,
     );
   }
 
@@ -68,6 +74,16 @@ final class ShellBridgeEngine implements StudyEngine {
   final String _readingQuery;
   final List<String> _alsoRead;
   final Map<String, String> _queries;
+  final String? _module;
+  Future<IsnStudyEngine>? _layeredEngine;
+  Future<IsnStudyEngine> get _live => _layeredEngine ??= IsnStudyEngine.open(
+    module: _module,
+    queries: {
+      _readingQuery: _queries[_readingQuery] ?? _readingQuery,
+      for (final name in _alsoRead) name: _queries[name] ?? name,
+      ..._queries,
+    },
+  );
   int _pathTicket = 0;
   int _readTicket = 0;
 
@@ -76,10 +92,14 @@ final class ShellBridgeEngine implements StudyEngine {
     _reading.close(),
     _scene.close(),
     _paths.close(),
+    if (_layeredEngine case final engine?) engine.then((e) => e.close()),
   ]);
 
   @override
   Future<DraftCheck> validate(ModelRevision base, Draft draft) async {
+    if (base.imports.isNotEmpty) {
+      return (await _live).validate(base, draft);
+    }
     final check = _json(
       await _check.respond(
         jsonEncode({'source': draft.source, 'outline': true}),
@@ -99,6 +119,30 @@ final class ShellBridgeEngine implements StudyEngine {
 
   @override
   Future<ReadFrame> read(ReadRequest request) async {
+    if (request.context.model.imports.isNotEmpty) {
+      try {
+        final selected = {
+          _readingQuery: _queries[_readingQuery] ?? _readingQuery,
+          for (final name in _alsoRead) name: _queries[name] ?? name,
+        };
+        final frame = await (await _live).readWithQueries(
+          request,
+          selected,
+          includeUnlisted: selected.keys.toSet(),
+        );
+        final readings = frame.readings;
+        return (
+          request: frame.request,
+          marks: frame.marks,
+          readings: Map<String, ReadingValue>.unmodifiable({
+            for (final name in selected.keys) name: ?readings[name],
+          }),
+          diagnostics: frame.diagnostics,
+        );
+      } on StudySuperseded {
+        throw const SupersededRead();
+      }
+    }
     final ticket = ++_readTicket;
     final (:model, :view, :coordinate) = request.context;
     final doc = '${model.study}:${model.id}';
@@ -189,7 +233,7 @@ final class ShellBridgeEngine implements StudyEngine {
     List<AxisCoordinate> coordinates,
   ) async {
     final ticket = ++_pathTicket;
-    final program = _modelProgram(model);
+    final program = await _layeredModel(model);
     final out = <String, List<StreamSample>>{};
     final projections = List<double?>.filled(coordinates.length, null);
     for (final stream in streams) {
@@ -247,7 +291,13 @@ final class ShellBridgeEngine implements StudyEngine {
     String? scopeReading,
   }) async {
     final ticket = ++_pathTicket;
-    final source = _program(context);
+    final modelProgram = await _layeredModel(context.model);
+    final bindings = context.view.acceptedBindings?.bindings ?? const [];
+    final source = [
+      modelProgram,
+      context.view.source,
+      for (final binding in bindings) '${binding.name}: ${binding.expression}',
+    ].join('\n');
     final doc = '${context.model.study}:${context.model.id}';
     final tracks = <List<SceneMark?>>[];
     final gaps = <int>{};
@@ -258,7 +308,6 @@ final class ShellBridgeEngine implements StudyEngine {
       hiddenGuide: <int>{},
       scopes: <ScopeArc>[],
     );
-    final modelProgram = _modelProgram(context.model);
     final definitions = scopeReading == null || context.model.imports.isNotEmpty
         ? <_ScopeDefinition>[]
         : await _scopeDefinitions(context.model, scopeReading);
@@ -422,6 +471,19 @@ final class ShellBridgeEngine implements StudyEngine {
     for (final binding in model.inputs.entries)
       '${binding.key}: ${binding.value}',
   ].join('\n');
+
+  Future<String> _layeredModel(ModelRevision model) async {
+    if (model.imports.isEmpty) return _modelProgram(model);
+    final program = await LayeredProgram.compose(
+      respondThrough(_paths),
+      modelLayers(model),
+    );
+    return [
+      program.source,
+      for (final binding in model.inputs.entries)
+        '${binding.key}: ${binding.value}',
+    ].join('\n');
+  }
 
   _Json _json(Answer answer, String key) {
     final text = switch (answer) {

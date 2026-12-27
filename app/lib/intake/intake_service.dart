@@ -215,6 +215,29 @@ final class CoreIntakeService implements IntakeService {
     }
   }
 
+  /// Read both models on the same view and coordinate without publishing either.
+  Future<({ReadFrame before, ReadFrame after})> previewImportReadings(
+    ImportPreview preview,
+    TrailContext context,
+  ) async {
+    final model = context.model;
+    final imports = appliedImports(model, preview);
+    final after = (
+      model: (
+        study: model.study,
+        id: model.id,
+        source: model.source,
+        inputs: model.inputs,
+        imports: imports,
+      ),
+      view: context.view,
+      coordinate: context.coordinate,
+    );
+    final before = await engine.read((ticket: --_ticket, context: context));
+    final next = await engine.read((ticket: --_ticket, context: after));
+    return (before: before, after: next);
+  }
+
   /// Previews swapping the call's solver for [SolveRequest.stream] of [SolveRequest.solver] (by
   /// default the stream named like the call's callee). Inputs carry over by name; nothing is
   /// defaulted or chosen for the user.
@@ -223,7 +246,8 @@ final class CoreIntakeService implements IntakeService {
     final context = request.context;
     final model = context.model;
     final source = model.source;
-    if (request.call.start < 0 ||
+    if (request.call.document != studyDocument(model) ||
+        request.call.start < 0 ||
         request.call.end > source.length ||
         request.call.start >= request.call.end) {
       throw const IntakeIssue(
@@ -265,17 +289,13 @@ final class CoreIntakeService implements IntakeService {
       calleeInputs: definition?.params.map((p) => p.name).toList(),
       arguments: request.arguments,
     );
-    final imports =
-        model.imports.any((a) => sameSource(a.source, request.solver.source))
-        ? model.imports
-        : List<ImportArtifact>.unmodifiable([
-            ...model.imports,
-            (
-              source: request.solver.source,
-              destination: ImportDestination.library,
-              content: request.solver.content,
-            ),
-          ]);
+    final imports = List<ImportArtifact>.unmodifiable(
+      _withImport(model.imports, (
+        source: request.solver.source,
+        destination: ImportDestination.library,
+        content: request.solver.content,
+      )).$1,
+    );
     final after = (
       model: (
         study: model.study,

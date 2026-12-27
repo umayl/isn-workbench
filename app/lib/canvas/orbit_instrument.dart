@@ -4,10 +4,16 @@ import 'dart:ui' show PointMode;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../contracts/workbench.dart';
 import '../orbit_theme.dart';
+import '../preferences/keymap.dart';
+import '../preferences/keymap_flutter.dart';
+import '../preferences/preferences_scope.dart';
+import '../preferences/settings_schema.dart';
+import '../views/canvas_navigation.dart';
 import 'gap_slip.dart';
 import 'orbit_reading_button.dart';
 import 'scope_arc.dart';
@@ -72,26 +78,44 @@ class OrbitInstrument extends StatefulWidget {
   State<OrbitInstrument> createState() => _OrbitInstrumentState();
 }
 
-class _OrbitInstrumentState extends State<OrbitInstrument> {
+class _OrbitInstrumentState extends State<OrbitInstrument>
+    with SingleTickerProviderStateMixin {
   late FocusNode _focus;
   late bool _ownsFocus;
   final _gapButtonFocus = FocusNode(debugLabel: 'Inspect gap');
   final _gapFocus = FocusNode(debugLabel: 'Gap details');
   double _zoom = 1;
+  Offset _zoomOffset = Offset.zero;
   bool _gapOpen = false;
   double? _scrubStart;
   double? _scrubCurrent;
+  double? _scrubPointerStart;
+  bool _scrubActive = false;
+  late final AnimationController _scrubFade;
 
   @override
   void initState() {
     super.initState();
     _ownsFocus = widget.focusNode == null;
     _focus = widget.focusNode ?? FocusNode(debugLabel: 'Canvas');
+    _scrubFade =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 280),
+        )..addStatusListener((status) {
+          if (status == AnimationStatus.dismissed && !_scrubActive && mounted) {
+            setState(() {
+              _scrubStart = null;
+              _scrubCurrent = null;
+            });
+          }
+        });
   }
 
   @override
   void dispose() {
     if (_ownsFocus) _focus.dispose();
+    _scrubFade.dispose();
     _gapButtonFocus.dispose();
     _gapFocus.dispose();
     super.dispose();
@@ -108,6 +132,7 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
     if (oldWidget.frame?.request.context.view.id !=
         widget.frame?.request.context.view.id) {
       _zoom = 1;
+      _zoomOffset = Offset.zero;
       _gapOpen = false;
     }
     if (widget.frame?.readings[widget.guideReading]?.kind != ReadingKind.gap ||
@@ -118,8 +143,21 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
     }
   }
 
-  void _zoomBy(double factor) =>
-      setState(() => _zoom = (_zoom * factor).clamp(1, 8));
+  void _zoomBy(double factor, {Offset? focal, Offset? cameraCenter}) {
+    final next = (_zoom * factor).clamp(1.0, 8.0);
+    if (next == _zoom) return;
+    setState(() {
+      if (focal != null && cameraCenter != null) {
+        _zoomOffset += (cameraCenter - focal) * (next / _zoom - 1);
+      }
+      _zoom = next;
+    });
+  }
+
+  void _fit() => setState(() {
+    _zoom = 1;
+    _zoomOffset = Offset.zero;
+  });
 
   void _openGap() {
     if (!_gapOpen) widget.onInspectGuide?.call(widget.guideReading!);
@@ -135,479 +173,591 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
   }
 
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
-    bindings: {
-      const SingleActivator(LogicalKeyboardKey.contextMenu): () =>
-          widget.onViews(context, null),
-      const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>
-          widget.onViews(context, null),
-      const SingleActivator(LogicalKeyboardKey.add): () => _zoomBy(1.25),
-      const SingleActivator(LogicalKeyboardKey.add, shift: true): () =>
-          _zoomBy(1.25),
-      const SingleActivator(LogicalKeyboardKey.numpadAdd): () => _zoomBy(1.25),
-      const SingleActivator(LogicalKeyboardKey.equal, shift: true): () =>
-          _zoomBy(1.25),
-      const SingleActivator(LogicalKeyboardKey.minus): () => _zoomBy(0.8),
-      const SingleActivator(LogicalKeyboardKey.numpadSubtract): () =>
-          _zoomBy(0.8),
-      if (_gapOpen) const SingleActivator(LogicalKeyboardKey.escape): _closeGap,
-      if (widget.onAdjust != null) ...{
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-            widget.onAdjust!(CoordinateAdjustment.decrease),
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
-            widget.onAdjust!(CoordinateAdjustment.decrease),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-            widget.onAdjust!(CoordinateAdjustment.increase),
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-            widget.onAdjust!(CoordinateAdjustment.increase),
-        const SingleActivator(LogicalKeyboardKey.pageDown): () =>
-            widget.onAdjust!(CoordinateAdjustment.pageDown),
-        const SingleActivator(LogicalKeyboardKey.pageUp): () =>
-            widget.onAdjust!(CoordinateAdjustment.pageUp),
-        const SingleActivator(LogicalKeyboardKey.home): () =>
-            widget.onAdjust!(CoordinateAdjustment.first),
-        const SingleActivator(LogicalKeyboardKey.end): () =>
-            widget.onAdjust!(CoordinateAdjustment.last),
+  Widget build(BuildContext context) {
+    final preferences = PreferencesScope.maybeOf(context);
+    final keymap = preferences?.keymap ?? Keymap(currentKeymapPlatform());
+    final zoomStep = preferences?.value(Settings.zoomStep) ?? 1.25;
+    final zoomToPointer = preferences?.value(Settings.zoomToPointer) ?? true;
+    return Shortcuts(
+      shortcuts: {
+        const SingleActivator(LogicalKeyboardKey.digit0): const ZoomFitIntent(),
+        const SingleActivator(LogicalKeyboardKey.numpad0):
+            const ZoomFitIntent(),
+        ...shortcutsFor(keymap, const {
+          'canvas.zoomIn': ZoomInIntent(),
+          'canvas.zoomOut': ZoomOutIntent(),
+        }, scope: CommandScope.canvas),
+        if (keymap.bindings('canvas.zoomIn').any((chord) => chord.id == 'Plus'))
+          const SingleActivator(LogicalKeyboardKey.numpadAdd):
+              const ZoomInIntent(),
+        if (keymap
+            .bindings('canvas.zoomOut')
+            .any((chord) => chord.id == 'Minus'))
+          const SingleActivator(LogicalKeyboardKey.numpadSubtract):
+              const ZoomOutIntent(),
       },
-    },
-    child: Focus(
-      focusNode: _focus,
-      onKeyEvent: (_, event) {
-        if (!_focus.hasPrimaryFocus || event is! KeyDownEvent) {
-          return KeyEventResult.ignored;
-        }
-        if (event.logicalKey == LogicalKeyboardKey.enter) {
-          widget.onInspect();
-          return KeyEventResult.handled;
-        }
-        if (event.logicalKey == LogicalKeyboardKey.space) {
-          widget.onPlayback();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      onFocusChange: (_) => setState(() {}),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final size = box.biggest;
-          final frame = widget.frame;
-          final paths = widget.paths;
-          final lanes = frame?.request.context.view.id == 'lanes';
-          final desktopOrbit =
-              size.width >= 900 &&
-              size.height >= 600 &&
-              frame?.request.context.view.id == 'orbit';
-          final marks = frame?.marks ?? const <SceneMark>[];
-          final camera = _Camera.fit(
-            size,
-            paths.expand((path) => path),
-            marks,
-            zoom: _zoom,
-            proportional: !lanes,
-            desktopOrbit: desktopOrbit,
-          );
-          final mark = marks.where((item) => item.drawn).firstOrNull;
-          final selected = mark == null ? null : camera.point(mark);
-          final floor = _pointAt(
-            paths.firstOrNull,
-            widget.traceCoordinates,
-            frame?.request.context.coordinate.number,
-            camera,
-          );
-          final guide = _pointAt(
-            paths.length > 2 ? paths[2] : null,
-            widget.traceCoordinates,
-            frame?.request.context.coordinate.number,
-            camera,
-          );
-          final gapSlipTop = guide == null
-              ? 0.0
-              : (guide.dy + (desktopOrbit ? 100 : 42))
-                    .clamp(8.0, math.max(8.0, size.height - 160))
-                    .toDouble();
-          Offset? cursorEnd;
-          Offset? cursorStart;
-          if (selected != null && floor != null && guide != null) {
-            final direction = floor - guide;
-            if (direction.distance > 0.001) {
-              final unit = direction / direction.distance;
-              cursorStart = guide - unit * 14;
-              var length = math.max(
-                desktopOrbit ? 200.0 : 100.0,
-                (selected - floor).distance + 24,
-              );
-              if (desktopOrbit) {
-                double edgeDistance(
-                  double origin,
-                  double delta,
-                  double extent,
-                ) {
-                  if (delta > .001) return (extent - 8 - origin) / delta;
-                  if (delta < -.001) return (8 - origin) / delta;
-                  return double.infinity;
+      child: Actions(
+        actions: {
+          ZoomInIntent: CallbackAction<ZoomInIntent>(
+            onInvoke: (_) => _zoomBy(zoomStep),
+          ),
+          ZoomOutIntent: CallbackAction<ZoomOutIntent>(
+            onInvoke: (_) => _zoomBy(1 / zoomStep),
+          ),
+          ZoomFitIntent: CallbackAction<ZoomFitIntent>(onInvoke: (_) => _fit()),
+        },
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.contextMenu): () =>
+                widget.onViews(context, null),
+            const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>
+                widget.onViews(context, null),
+            if (_gapOpen)
+              const SingleActivator(LogicalKeyboardKey.escape): _closeGap,
+            if (widget.onAdjust != null) ...{
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                  widget.onAdjust!(CoordinateAdjustment.decrease),
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                  widget.onAdjust!(CoordinateAdjustment.decrease),
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                  widget.onAdjust!(CoordinateAdjustment.increase),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                  widget.onAdjust!(CoordinateAdjustment.increase),
+              const SingleActivator(LogicalKeyboardKey.pageDown): () =>
+                  widget.onAdjust!(CoordinateAdjustment.pageDown),
+              const SingleActivator(LogicalKeyboardKey.pageUp): () =>
+                  widget.onAdjust!(CoordinateAdjustment.pageUp),
+              const SingleActivator(LogicalKeyboardKey.home): () =>
+                  widget.onAdjust!(CoordinateAdjustment.first),
+              const SingleActivator(LogicalKeyboardKey.end): () =>
+                  widget.onAdjust!(CoordinateAdjustment.last),
+            },
+          },
+          child: Focus(
+            focusNode: _focus,
+            onKeyEvent: (_, event) {
+              if (!_focus.hasPrimaryFocus || event is! KeyDownEvent) {
+                return KeyEventResult.ignored;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.enter) {
+                widget.onInspect();
+                return KeyEventResult.handled;
+              }
+              if (event.logicalKey == LogicalKeyboardKey.space) {
+                widget.onPlayback();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            onFocusChange: (_) => setState(() {}),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final size = box.biggest;
+                final frame = widget.frame;
+                final paths = widget.paths;
+                final lanes = frame?.request.context.view.id == 'lanes';
+                final desktopOrbit =
+                    size.width >= 900 &&
+                    size.height >= 600 &&
+                    frame?.request.context.view.id == 'orbit';
+                final marks = frame?.marks ?? const <SceneMark>[];
+                final camera = _Camera.fit(
+                  size,
+                  paths.expand((path) => path),
+                  marks,
+                  zoom: _zoom,
+                  offset: _zoomOffset,
+                  proportional: !lanes,
+                  desktopOrbit: desktopOrbit,
+                );
+                final mark = marks.where((item) => item.drawn).firstOrNull;
+                final selected = mark == null ? null : camera.point(mark);
+                final floor = _pointAt(
+                  paths.firstOrNull,
+                  widget.traceCoordinates,
+                  frame?.request.context.coordinate.number,
+                  camera,
+                );
+                final guide = _pointAt(
+                  paths.length > 2 ? paths[2] : null,
+                  widget.traceCoordinates,
+                  frame?.request.context.coordinate.number,
+                  camera,
+                );
+                final gapSlipTop = guide == null
+                    ? 0.0
+                    : (guide.dy + (desktopOrbit ? 100 : 42))
+                          .clamp(8.0, math.max(8.0, size.height - 160))
+                          .toDouble();
+                Offset? cursorEnd;
+                Offset? cursorStart;
+                if (selected != null && floor != null && guide != null) {
+                  final direction = floor - guide;
+                  if (direction.distance > 0.001) {
+                    final unit = direction / direction.distance;
+                    cursorStart = guide - unit * 14;
+                    var length = math.max(
+                      desktopOrbit ? 200.0 : 100.0,
+                      (selected - floor).distance + 24,
+                    );
+                    if (desktopOrbit) {
+                      double edgeDistance(
+                        double origin,
+                        double delta,
+                        double extent,
+                      ) {
+                        if (delta > .001) return (extent - 8 - origin) / delta;
+                        if (delta < -.001) return (8 - origin) / delta;
+                        return double.infinity;
+                      }
+
+                      length = math.max(
+                        0,
+                        math.min(
+                          length,
+                          math.min(
+                            edgeDistance(floor.dx, unit.dx, size.width),
+                            edgeDistance(floor.dy, unit.dy, size.height),
+                          ),
+                        ),
+                      );
+                    }
+                    cursorEnd = floor + unit * length;
+                  }
+                }
+                final labelAnchor = cursorEnd ?? selected;
+                final maxNoteLeft = math.max(12.0, size.width - 180);
+                final noteLeft = labelAnchor == null
+                    ? 12.0
+                    : (desktopOrbit && labelAnchor.dx + 8 > maxNoteLeft
+                              ? labelAnchor.dx - 248
+                              : labelAnchor.dx + 8)
+                          .clamp(12.0, maxNoteLeft);
+                final noteTop = labelAnchor == null
+                    ? 36.0
+                    : (labelAnchor.dy - 22).clamp(
+                        4.0,
+                        math.max(4.0, size.height - 80),
+                      );
+                double? coordinateAtPoint(Offset point, {required bool near}) =>
+                    _coordinateAtPoint(
+                      paths.firstOrNull,
+                      widget.traceCoordinates,
+                      camera,
+                      point,
+                      maxDistance: near ? 28 : double.infinity,
+                    );
+                void startScrub(Offset point, {required bool drag}) {
+                  if (widget.onScrub == null) return;
+                  final value = coordinateAtPoint(point, near: !drag);
+                  final start = frame?.request.context.coordinate.number;
+                  if (value == null || start == null || !start.isFinite) return;
+                  _focus.requestFocus();
+                  _scrubFade.stop();
+                  _scrubFade.value = 1;
+                  setState(() {
+                    _scrubActive = true;
+                    _scrubStart = start;
+                    _scrubCurrent = drag ? start : value;
+                    _scrubPointerStart = drag ? value : null;
+                  });
+                  widget.onScrub!(_scrubCurrent!, ScrubPhase.start);
                 }
 
-                length = math.max(
-                  0,
-                  math.min(
-                    length,
-                    math.min(
-                      edgeDistance(floor.dx, unit.dx, size.width),
-                      edgeDistance(floor.dy, unit.dy, size.height),
-                    ),
-                  ),
-                );
-              }
-              cursorEnd = floor + unit * length;
-            }
-          }
-          final labelAnchor = cursorEnd ?? selected;
-          final maxNoteLeft = math.max(12.0, size.width - 180);
-          final noteLeft = labelAnchor == null
-              ? 12.0
-              : (desktopOrbit && labelAnchor.dx + 8 > maxNoteLeft
-                        ? labelAnchor.dx - 248
-                        : labelAnchor.dx + 8)
-                    .clamp(12.0, maxNoteLeft);
-          final noteTop = labelAnchor == null
-              ? 36.0
-              : (labelAnchor.dy - 22).clamp(
-                  4.0,
-                  math.max(4.0, size.height - 80),
-                );
-          double? coordinateAtPoint(Offset point, {required bool near}) =>
-              _coordinateAtPoint(
-                paths.firstOrNull,
-                widget.traceCoordinates,
-                camera,
-                point,
-                maxDistance: near ? 28 : double.infinity,
-              );
-          void startScrub(Offset point) {
-            if (widget.onScrub == null) return;
-            final value = coordinateAtPoint(point, near: true);
-            final start = frame?.request.context.coordinate.number;
-            if (value == null || start == null) return;
-            _focus.requestFocus();
-            setState(() {
-              _scrubStart = start;
-              _scrubCurrent = value;
-            });
-            widget.onScrub!(value, ScrubPhase.start);
-          }
+                void moveScrub(Offset point) {
+                  if (!_scrubActive ||
+                      _scrubStart == null ||
+                      _scrubPointerStart == null ||
+                      widget.onScrub == null) {
+                    return;
+                  }
+                  final value = coordinateAtPoint(point, near: false);
+                  if (value == null) return;
+                  final values = widget.traceCoordinates
+                      .map((coordinate) => coordinate.number)
+                      .whereType<double>()
+                      .where((number) => number.isFinite);
+                  if (values.isEmpty) return;
+                  final low = values.reduce(math.min);
+                  final high = values.reduce(math.max);
+                  final next = (_scrubStart! + value - _scrubPointerStart!)
+                      .clamp(low, high);
+                  setState(() => _scrubCurrent = next);
+                  widget.onScrub!(next, ScrubPhase.move);
+                }
 
-          void moveScrub(Offset point) {
-            if (_scrubStart == null || widget.onScrub == null) return;
-            final value = coordinateAtPoint(point, near: false);
-            if (value == null) return;
-            setState(() => _scrubCurrent = value);
-            widget.onScrub!(value, ScrubPhase.move);
-          }
+                void finishScrub({bool cancel = false}) {
+                  final value = cancel ? _scrubStart : _scrubCurrent;
+                  if (!_scrubActive ||
+                      value == null ||
+                      widget.onScrub == null) {
+                    return;
+                  }
+                  widget.onScrub!(value, ScrubPhase.end);
+                  setState(() {
+                    _scrubActive = false;
+                    _scrubPointerStart = null;
+                  });
+                  if (cancel ||
+                      MediaQuery.disableAnimationsOf(context) ||
+                      preferences?.current.reduceMotion == true) {
+                    _scrubFade.value = 0;
+                  } else {
+                    _scrubFade.reverse();
+                  }
+                }
 
-          void finishScrub({bool cancel = false}) {
-            final value = cancel ? _scrubStart : _scrubCurrent;
-            if (value == null || widget.onScrub == null) return;
-            widget.onScrub!(value, ScrubPhase.end);
-            setState(() {
-              _scrubStart = null;
-              _scrubCurrent = null;
-            });
-          }
-
-          return Semantics(
-            container: true,
-            label: [
-              'VISN canvas',
-              if (widget.gaps.isNotEmpty && widget.guideReading != null)
-                '${widget.guideReading} has sampled gaps',
-              if (desktopOrbit && widget.floorExtensions.isNotEmpty)
-                'Floor continued from sampled view outside playback range',
-              if (widget.scopes.isNotEmpty)
-                '${widget.scopes.length} supported authored scopes, lines '
-                    '${widget.scopes.map((scope) => scope.line).join(', ')}; '
-                    'winning portions are sampled',
-              if (widget.scopes.length > 8) 'first 8 scopes drawn',
-            ].join(', '),
-            child: Listener(
-              onPointerCancel: (_) => finishScrub(cancel: true),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                dragStartBehavior: DragStartBehavior.down,
-                onSecondaryTapDown: (event) {
-                  _focus.requestFocus();
-                  widget.onViews(context, event.globalPosition);
-                },
-                onLongPressStart: (event) {
-                  _focus.requestFocus();
-                  widget.onViews(context, event.globalPosition);
-                },
-                onTapUp: (event) {
-                  _focus.requestFocus();
-                  startScrub(event.localPosition);
-                  finishScrub();
-                },
-                onPanStart: widget.onScrub == null
-                    ? null
-                    : (event) => startScrub(event.localPosition),
-                onPanUpdate: widget.onScrub == null
-                    ? null
-                    : (event) => moveScrub(event.localPosition),
-                onPanEnd: widget.onScrub == null ? null : (_) => finishScrub(),
-                onPanCancel: widget.onScrub == null
-                    ? null
-                    : () => finishScrub(cancel: true),
-                child: Stack(
-                  clipBehavior: Clip.hardEdge,
-                  children: [
-                    Positioned.fill(
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _OrbitPainter(
-                            palette: widget.palette,
-                            camera: camera,
-                            paths: paths,
-                            floorExtensions: desktopOrbit
-                                ? widget.floorExtensions
-                                : const [],
-                            gaps: widget.gaps,
-                            hiddenGuide: widget.hiddenGuide,
-                            marks: marks,
-                            staleMarks: widget.staleMarks,
-                            focused: _focus.hasPrimaryFocus,
-                            coordinates: widget.traceCoordinates,
-                            guideReading: widget.guideReading,
-                            scopes: widget.scopes,
-                            guideIsGap:
-                                frame?.readings[widget.guideReading]?.kind ==
-                                ReadingKind.gap,
-                            cursorStart: cursorStart,
-                            cursorEnd: cursorEnd,
-                            scrubStart: _scrubStart,
-                            scrubCurrent: _scrubCurrent,
-                            compact: !widget.showReading,
-                            staticLayer: true,
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned.fill(
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _OrbitPainter(
-                            palette: widget.palette,
-                            camera: camera,
-                            paths: paths,
-                            floorExtensions: desktopOrbit
-                                ? widget.floorExtensions
-                                : const [],
-                            gaps: widget.gaps,
-                            hiddenGuide: widget.hiddenGuide,
-                            marks: marks,
-                            staleMarks: widget.staleMarks,
-                            focused: _focus.hasPrimaryFocus,
-                            coordinates: widget.traceCoordinates,
-                            guideReading: widget.guideReading,
-                            scopes: widget.scopes,
-                            guideIsGap:
-                                frame?.readings[widget.guideReading]?.kind ==
-                                ReadingKind.gap,
-                            cursorStart: cursorStart,
-                            cursorEnd: cursorEnd,
-                            scrubStart: _scrubStart,
-                            scrubCurrent: _scrubCurrent,
-                            compact: !widget.showReading,
-                            staticLayer: false,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (widget.showReading &&
-                        frame?.readings.isNotEmpty == true)
-                      Positioned(
-                        left: noteLeft.toDouble(),
-                        top: noteTop.toDouble(),
-                        width: math.min(
-                          240,
-                          math.max(0, size.width - noteLeft),
-                        ),
-                        child: OrbitReadingButton(
-                          palette: widget.palette,
-                          frame: frame,
-                          onInspect: widget.onInspect,
-                          onReadAcrossEdits: widget.onReadAcrossEdits,
-                          focusNode: widget.readingFocusNode,
-                          desktop: desktopOrbit,
-                        ),
-                      ),
-                    if (widget.onAdjust != null)
-                      Positioned.fill(
-                        child: Semantics(
-                          container: true,
-                          label: 'Scrub t, in seconds',
-                          value: widget.coordinateLabel,
-                          increasedValue: widget.increasedCoordinateLabel,
-                          decreasedValue: widget.decreasedCoordinateLabel,
-                          slider: true,
-                          onIncrease: () =>
-                              widget.onAdjust!(CoordinateAdjustment.increase),
-                          onDecrease: () =>
-                              widget.onAdjust!(CoordinateAdjustment.decrease),
-                          child: const IgnorePointer(child: SizedBox.expand()),
-                        ),
-                      ),
-                    if (guide != null && widget.guideReading != null)
-                      if (frame?.readings[widget.guideReading]
-                          case final secondary?
-                          when (secondary.kind == ReadingKind.value &&
-                                  secondary.from != null) ||
-                              secondary.kind == ReadingKind.gap)
-                        Positioned.fromRect(
-                          rect: _guideLabelRect(
-                            size: size,
-                            guide: guide,
-                            text:
-                                '${widget.guideReading}  ${secondary.kind == ReadingKind.gap ? 'no value' : secondary.display}',
-                            style: DefaultTextStyle.of(context).style.merge(
-                              TextStyle(
-                                fontFamily: widget.palette.notationFont,
-                                fontSize: 11,
+                return Semantics(
+                  container: true,
+                  value: 'Zoom ${(_zoom * 100).round()} percent',
+                  hint: 'Mouse wheel to zoom; use canvas zoom actions or keyboard shortcuts to zoom and fit.',
+                  customSemanticsActions: {
+                    const CustomSemanticsAction(label: 'Zoom in'): () =>
+                        _zoomBy(zoomStep),
+                    const CustomSemanticsAction(label: 'Zoom out'): () =>
+                        _zoomBy(1 / zoomStep),
+                    const CustomSemanticsAction(label: 'Fit canvas'): _fit,
+                  },
+                  label: [
+                    'VISN canvas',
+                    if (widget.gaps.isNotEmpty && widget.guideReading != null)
+                      '${widget.guideReading} has sampled gaps',
+                    if (desktopOrbit && widget.floorExtensions.isNotEmpty) 'Floor continued from sampled view outside playback range',
+                    if (widget.scopes.isNotEmpty)
+                      '${widget.scopes.length} supported authored scopes, lines '
+                          '${widget.scopes.map((scope) => scope.line).join(', ')}; '
+                          'winning portions are sampled',
+                    if (widget.scopes.length > 8) 'first 8 scopes drawn',
+                  ].join(', '),
+                  child: Listener(
+                    onPointerCancel: (_) => finishScrub(cancel: true),
+                    onPointerSignal: (event) {
+                      if (event is! PointerScrollEvent ||
+                          event.kind != PointerDeviceKind.mouse ||
+                          !event.scrollDelta.dy.isFinite ||
+                          event.scrollDelta.dy == 0 ||
+                          event.scrollDelta.dy.abs() <
+                              event.scrollDelta.dx.abs() ||
+                          HardwareKeyboard.instance.isControlPressed ||
+                          HardwareKeyboard.instance.isMetaPressed ||
+                          HardwareKeyboard.instance.isAltPressed ||
+                          HardwareKeyboard.instance.isShiftPressed ||
+                          _scrubActive) {
+                        return;
+                      }
+                      final scrollable = Scrollable.maybeOf(context);
+                      if (scrollable != null &&
+                          scrollable.position.hasContentDimensions &&
+                          scrollable.position.maxScrollExtent >
+                              scrollable.position.minScrollExtent) {
+                        return;
+                      }
+                      GestureBinding.instance.pointerSignalResolver.register(
+                        event,
+                        (_) {
+                          _zoomBy(
+                            math.exp(-event.scrollDelta.dy / 240),
+                            focal: zoomToPointer ? event.localPosition : null,
+                            cameraCenter: camera.center,
+                          );
+                        },
+                      );
+                    },
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      dragStartBehavior: DragStartBehavior.down,
+                      onSecondaryTapDown: (event) {
+                        _focus.requestFocus();
+                        widget.onViews(context, event.globalPosition);
+                      },
+                      onLongPressStart: (event) {
+                        _focus.requestFocus();
+                        widget.onViews(context, event.globalPosition);
+                      },
+                      onTapUp: (event) {
+                        _focus.requestFocus();
+                        startScrub(event.localPosition, drag: false);
+                        finishScrub();
+                      },
+                      onPanStart: widget.onScrub == null
+                          ? null
+                          : (event) =>
+                                startScrub(event.localPosition, drag: true),
+                      onPanUpdate: widget.onScrub == null
+                          ? null
+                          : (event) => moveScrub(event.localPosition),
+                      onPanEnd: widget.onScrub == null
+                          ? null
+                          : (_) => finishScrub(),
+                      onPanCancel: widget.onScrub == null
+                          ? null
+                          : () => finishScrub(cancel: true),
+                      child: Stack(
+                        clipBehavior: Clip.hardEdge,
+                        children: [
+                          Positioned.fill(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _OrbitPainter(
+                                  palette: widget.palette,
+                                  camera: camera,
+                                  paths: paths,
+                                  floorExtensions: desktopOrbit
+                                      ? widget.floorExtensions
+                                      : const [],
+                                  gaps: widget.gaps,
+                                  hiddenGuide: widget.hiddenGuide,
+                                  marks: marks,
+                                  staleMarks: widget.staleMarks,
+                                  focused: _focus.hasPrimaryFocus,
+                                  coordinates: widget.traceCoordinates,
+                                  guideReading: widget.guideReading,
+                                  scopes: widget.scopes,
+                                  guideIsGap:
+                                      frame
+                                          ?.readings[widget.guideReading]
+                                          ?.kind ==
+                                      ReadingKind.gap,
+                                  cursorStart: cursorStart,
+                                  cursorEnd: cursorEnd,
+                                  scrubStart: _scrubStart,
+                                  scrubCurrent: _scrubCurrent,
+                                  scrubOpacity: _scrubFade,
+                                  compact: !widget.showReading,
+                                  staticLayer: true,
+                                ),
                               ),
                             ),
-                            textScaler: MediaQuery.textScalerOf(context),
-                            paths: paths,
-                            camera: camera,
-                            cursorStart: cursorStart,
-                            cursorEnd: cursorEnd,
-                            avoidPlot: !widget.showReading,
-                            minTarget: secondary.kind == ReadingKind.gap,
                           ),
-                          child: secondary.kind == ReadingKind.gap
-                              ? TextButton(
-                                  focusNode: _gapButtonFocus,
-                                  onPressed: _openGap,
-                                  style: unboxedActionStyle(widget.palette)
-                                      .copyWith(
-                                        padding: const WidgetStatePropertyAll(
-                                          EdgeInsets.zero,
+                          Positioned.fill(
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _OrbitPainter(
+                                  palette: widget.palette,
+                                  camera: camera,
+                                  paths: paths,
+                                  floorExtensions: desktopOrbit
+                                      ? widget.floorExtensions
+                                      : const [],
+                                  gaps: widget.gaps,
+                                  hiddenGuide: widget.hiddenGuide,
+                                  marks: marks,
+                                  staleMarks: widget.staleMarks,
+                                  focused: _focus.hasPrimaryFocus,
+                                  coordinates: widget.traceCoordinates,
+                                  guideReading: widget.guideReading,
+                                  scopes: widget.scopes,
+                                  guideIsGap:
+                                      frame
+                                          ?.readings[widget.guideReading]
+                                          ?.kind ==
+                                      ReadingKind.gap,
+                                  cursorStart: cursorStart,
+                                  cursorEnd: cursorEnd,
+                                  scrubStart: _scrubStart,
+                                  scrubCurrent: _scrubCurrent,
+                                  scrubOpacity: _scrubFade,
+                                  compact: !widget.showReading,
+                                  staticLayer: false,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (widget.showReading &&
+                              frame?.readings.isNotEmpty == true)
+                            Positioned(
+                              left: noteLeft.toDouble(),
+                              top: noteTop.toDouble(),
+                              width: math.min(
+                                240,
+                                math.max(0, size.width - noteLeft),
+                              ),
+                              child: OrbitReadingButton(
+                                palette: widget.palette,
+                                frame: frame,
+                                onInspect: widget.onInspect,
+                                onReadAcrossEdits: widget.onReadAcrossEdits,
+                                focusNode: widget.readingFocusNode,
+                                desktop: desktopOrbit,
+                              ),
+                            ),
+                          if (widget.onAdjust != null)
+                            Positioned.fill(
+                              child: Semantics(
+                                container: true,
+                                label: 'Scrub t, in seconds',
+                                value: widget.coordinateLabel,
+                                increasedValue: widget.increasedCoordinateLabel,
+                                decreasedValue: widget.decreasedCoordinateLabel,
+                                slider: true,
+                                onIncrease: () => widget.onAdjust!(
+                                  CoordinateAdjustment.increase,
+                                ),
+                                onDecrease: () => widget.onAdjust!(
+                                  CoordinateAdjustment.decrease,
+                                ),
+                                child: const IgnorePointer(
+                                  child: SizedBox.expand(),
+                                ),
+                              ),
+                            ),
+                          if (guide != null && widget.guideReading != null)
+                            if (frame?.readings[widget.guideReading]
+                                case final secondary?
+                                when (secondary.kind == ReadingKind.value &&
+                                        secondary.from != null) ||
+                                    secondary.kind == ReadingKind.gap)
+                              Positioned.fromRect(
+                                rect: _guideLabelRect(
+                                  size: size,
+                                  guide: guide,
+                                  text:
+                                      '${widget.guideReading}  ${secondary.kind == ReadingKind.gap ? 'no value' : secondary.display}',
+                                  style: DefaultTextStyle.of(context).style
+                                      .merge(
+                                        TextStyle(
+                                          fontFamily:
+                                              widget.palette.notationFont,
+                                          fontSize: 11,
                                         ),
-                                        minimumSize:
-                                            const WidgetStatePropertyAll(
-                                              Size(44, 44),
+                                      ),
+                                  textScaler: MediaQuery.textScalerOf(context),
+                                  paths: paths,
+                                  camera: camera,
+                                  cursorStart: cursorStart,
+                                  cursorEnd: cursorEnd,
+                                  avoidPlot: !widget.showReading,
+                                  minTarget: secondary.kind == ReadingKind.gap,
+                                ),
+                                child: secondary.kind == ReadingKind.gap
+                                    ? TextButton(
+                                        focusNode: _gapButtonFocus,
+                                        onPressed: _openGap,
+                                        style:
+                                            unboxedActionStyle(
+                                              widget.palette,
+                                            ).copyWith(
+                                              padding:
+                                                  const WidgetStatePropertyAll(
+                                                    EdgeInsets.zero,
+                                                  ),
+                                              minimumSize:
+                                                  const WidgetStatePropertyAll(
+                                                    Size(44, 44),
+                                                  ),
+                                              alignment: Alignment.topLeft,
                                             ),
-                                        alignment: Alignment.topLeft,
+                                        child: Semantics(
+                                          label:
+                                              'Inspect ${widget.guideReading} gap at '
+                                              '${frame!.request.context.coordinate.display}',
+                                          excludeSemantics: true,
+                                          child: Text(
+                                            '${widget.guideReading}  no value',
+                                            style: TextStyle(
+                                              fontFamily:
+                                                  widget.palette.notationFont,
+                                              fontSize: 11,
+                                              color: widget.palette.gap,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    : IgnorePointer(
+                                        child: Text(
+                                          '${widget.guideReading}  ${secondary.display}',
+                                          style: TextStyle(
+                                            fontFamily:
+                                                widget.palette.notationFont,
+                                            fontSize: 11,
+                                            color: widget.palette.secondary,
+                                          ),
+                                        ),
                                       ),
-                                  child: Semantics(
-                                    label:
-                                        'Inspect ${widget.guideReading} gap at '
-                                        '${frame!.request.context.coordinate.display}',
-                                    excludeSemantics: true,
-                                    child: Text(
-                                      '${widget.guideReading}  no value',
-                                      style: TextStyle(
-                                        fontFamily: widget.palette.notationFont,
-                                        fontSize: 11,
-                                        color: widget.palette.gap,
+                              ),
+                          if (_gapOpen &&
+                              desktopOrbit &&
+                              guide != null &&
+                              widget.guideReading != null &&
+                              frame?.readings[widget.guideReading]?.kind ==
+                                  ReadingKind.gap &&
+                              guide.dx >= 0 &&
+                              guide.dx < size.width &&
+                              gapSlipTop > guide.dy + 24)
+                            Positioned(
+                              left: guide.dx,
+                              top: guide.dy + 24,
+                              width: 1,
+                              height: gapSlipTop - guide.dy - 24,
+                              child: IgnorePointer(
+                                child: ColoredBox(color: widget.palette.gap),
+                              ),
+                            ),
+                          if (_gapOpen &&
+                              guide != null &&
+                              widget.guideReading != null &&
+                              frame?.readings[widget.guideReading]?.kind ==
+                                  ReadingKind.gap &&
+                              size.width > 24 &&
+                              size.height > 24)
+                            Positioned(
+                              left: (guide.dx - 240).clamp(
+                                8.0,
+                                math.max(8.0, size.width - 368),
+                              ),
+                              top: gapSlipTop,
+                              width: math.min(360, size.width - 16),
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight: math.max(0, size.height - 16),
+                                ),
+                                child: Listener(
+                                  onPointerSignal: (event) {
+                                    if (event is PointerScrollEvent) {
+                                      GestureBinding
+                                          .instance
+                                          .pointerSignalResolver
+                                          .register(event, (_) {});
+                                    }
+                                  },
+                                  child: SingleChildScrollView(
+                                    child: Focus(
+                                      focusNode: _gapFocus,
+                                      child: GapSlip(
+                                        palette: widget.palette,
+                                        stream: widget.guideReading!,
+                                        coordinate: frame!
+                                            .request
+                                            .context
+                                            .coordinate
+                                            .display,
+                                        compact: !widget.showReading,
+                                        onClose: _closeGap,
+                                        onOpenSource:
+                                            widget.onOpenSource == null
+                                            ? null
+                                            : () {
+                                                _closeGap(restoreFocus: false);
+                                                widget.onOpenSource!();
+                                              },
                                       ),
-                                    ),
-                                  ),
-                                )
-                              : IgnorePointer(
-                                  child: Text(
-                                    '${widget.guideReading}  ${secondary.display}',
-                                    style: TextStyle(
-                                      fontFamily: widget.palette.notationFont,
-                                      fontSize: 11,
-                                      color: widget.palette.secondary,
                                     ),
                                   ),
                                 ),
-                        ),
-                    if (_gapOpen &&
-                        desktopOrbit &&
-                        guide != null &&
-                        widget.guideReading != null &&
-                        frame?.readings[widget.guideReading]?.kind ==
-                            ReadingKind.gap &&
-                        guide.dx >= 0 &&
-                        guide.dx < size.width &&
-                        gapSlipTop > guide.dy + 24)
-                      Positioned(
-                        left: guide.dx,
-                        top: guide.dy + 24,
-                        width: 1,
-                        height: gapSlipTop - guide.dy - 24,
-                        child: IgnorePointer(
-                          child: ColoredBox(color: widget.palette.gap),
-                        ),
-                      ),
-                    if (_gapOpen &&
-                        guide != null &&
-                        widget.guideReading != null &&
-                        frame?.readings[widget.guideReading]?.kind ==
-                            ReadingKind.gap &&
-                        size.width > 24 &&
-                        size.height > 24)
-                      Positioned(
-                        left: (guide.dx - 240).clamp(
-                          8.0,
-                          math.max(8.0, size.width - 368),
-                        ),
-                        top: gapSlipTop,
-                        width: math.min(360, size.width - 16),
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: math.max(0, size.height - 16),
-                          ),
-                          child: SingleChildScrollView(
-                            child: Focus(
-                              focusNode: _gapFocus,
-                              child: GapSlip(
-                                palette: widget.palette,
-                                stream: widget.guideReading!,
-                                coordinate:
-                                    frame!.request.context.coordinate.display,
-                                compact: !widget.showReading,
-                                onClose: _closeGap,
-                                onOpenSource: widget.onOpenSource == null
-                                    ? null
-                                    : () {
-                                        _closeGap(restoreFocus: false);
-                                        widget.onOpenSource!();
-                                      },
                               ),
                             ),
-                          ),
-                        ),
-                      ),
-                    Positioned(
-                      right: 2,
-                      bottom: 0,
-                      child: Row(
-                        children: [
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: 'Zoom out',
-                            onPressed: _zoom > 1 ? () => _zoomBy(0.8) : null,
-                            icon: const Icon(Icons.remove, size: 15),
-                          ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            tooltip: 'Zoom in',
-                            onPressed: _zoom < 8 ? () => _zoomBy(1.25) : null,
-                            icon: const Icon(Icons.add, size: 15),
-                          ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
-          );
-        },
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 double? _coordinateAtPoint(
@@ -789,6 +939,7 @@ final class _Camera {
     Iterable<SceneMark?> path,
     Iterable<SceneMark> marks, {
     required double zoom,
+    required Offset offset,
     required bool proportional,
     required bool desktopOrbit,
   }) {
@@ -826,7 +977,7 @@ final class _Camera {
         ? plot.center.translate(-size.width * .07, size.height * .01)
         : plot.center;
     return _Camera(
-      center,
+      center + offset,
       bounds.center,
       (proportional ? equal : x) * zoom * compositionScale,
       (proportional ? equal : y) * zoom * compositionScale,
@@ -867,7 +1018,7 @@ final class _Camera {
 }
 
 final class _OrbitPainter extends CustomPainter {
-  const _OrbitPainter({
+  _OrbitPainter({
     required this.palette,
     required this.camera,
     required this.paths,
@@ -885,9 +1036,10 @@ final class _OrbitPainter extends CustomPainter {
     required this.cursorEnd,
     required this.scrubStart,
     required this.scrubCurrent,
+    required this.scrubOpacity,
     required this.compact,
     required this.staticLayer,
-  });
+  }) : super(repaint: staticLayer ? null : scrubOpacity);
 
   final OrbitTheme palette;
   final _Camera camera;
@@ -906,6 +1058,7 @@ final class _OrbitPainter extends CustomPainter {
   final Offset? cursorEnd;
   final double? scrubStart;
   final double? scrubCurrent;
+  final Animation<double> scrubOpacity;
   final bool compact;
   final bool staticLayer;
 
@@ -1058,15 +1211,6 @@ final class _OrbitPainter extends CustomPainter {
               point - unit * (18 + measure.height) + tangent * side * clearance,
               point + unit * (18 + measure.height) - tangent * side * clearance,
             ];
-            final zoomButtonSize =
-                kMinInteractiveDimension +
-                VisualDensity.compact.baseSizeAdjustment.dx;
-            final zoomControls = Rect.fromLTWH(
-              size.width - 2 - zoomButtonSize * 2,
-              size.height - zoomButtonSize,
-              zoomButtonSize * 2,
-              zoomButtonSize,
-            );
             Rect? best;
             var bestScore = double.infinity;
             for (final center in centers) {
@@ -1087,9 +1231,6 @@ final class _OrbitPainter extends CustomPainter {
                   (candidate.center - point).distance +
                   (candidate.center - center).distance;
               if (placedLabels.any((label) => label.overlaps(clear))) {
-                score += size.longestSide * 20;
-              }
-              if (zoomControls.overlaps(clear)) {
                 score += size.longestSide * 20;
               }
               if (cursorStart != null &&
@@ -1204,13 +1345,30 @@ final class _OrbitPainter extends CustomPainter {
         path.lineTo(to.dx, to.dy);
         connected = true;
       }
+      final traceInk = palette.ink.withValues(alpha: .5 * scrubOpacity.value);
       canvas.drawPath(
         path,
         Paint()
-          ..color = palette.ink
+          ..color = traceInk
           ..strokeWidth = palette.hairline * 2
           ..style = PaintingStyle.stroke,
       );
+      final first = _pointAt(paths.first, coordinates, scrubStart, camera);
+      final last = _pointAt(paths.first, coordinates, scrubCurrent, camera);
+      final marker = Paint()
+        ..color = traceInk
+        ..strokeWidth = palette.hairline
+        ..style = PaintingStyle.stroke;
+      if (first != null) canvas.drawCircle(first, 3, marker);
+      for (final fraction in const [.25, .5, .75]) {
+        final at = scrubStart! + (scrubCurrent! - scrubStart!) * fraction;
+        final point = _pointAt(paths.first, coordinates, at, camera);
+        if (point != null) canvas.drawCircle(point, 1.5, marker);
+      }
+      if (last != null) {
+        marker.style = PaintingStyle.fill;
+        canvas.drawCircle(last, 2.5, marker);
+      }
     }
     if (paths.length == 3 && cursorStart != null && cursorEnd != null) {
       canvas.drawLine(

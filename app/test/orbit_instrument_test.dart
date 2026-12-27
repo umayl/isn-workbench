@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/canvas/falling_ball.dart';
@@ -12,6 +14,10 @@ import 'package:isn_workbench/canvas/scope_arc.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/history/history_panel.dart';
 import 'package:isn_workbench/orbit_theme.dart';
+import 'package:isn_workbench/preferences/keymap.dart';
+import 'package:isn_workbench/preferences/preferences_scope.dart';
+import 'package:isn_workbench/preferences/preferences_store.dart';
+import 'package:isn_workbench/preferences/theme_document.dart';
 import 'package:isn_workbench/shell/tool_ports.dart';
 
 import 'study/support.dart';
@@ -267,6 +273,25 @@ mask() { [⇒] : signal(), }
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
+    final preferences = (await tester.runAsync(
+      () => LocalPreferencesStore.open(
+        light: ThemeDocument.parse(
+          File('assets/theme/b-light.json').readAsStringSync(),
+        ),
+        dark: ThemeDocument.parse(
+          File('assets/theme/b-dark.json').readAsStringSync(),
+        ),
+        backend: MemoryPreferencesBackend(),
+      ),
+    ))!;
+    await tester.runAsync(
+      () => preferences.setKeymap(
+        Keymap(desktopPlatform, {
+          'canvas.zoomIn': ['F7'],
+          'canvas.zoomOut': ['F8'],
+        }),
+      ),
+    );
     final mark = (
       id: 'plot',
       kind: MarkKind.dot,
@@ -327,50 +352,56 @@ mask() { [⇒] : signal(), }
     (String, ReadFrame)? replayed;
     final readingFocus = FocusNode();
     addTearDown(readingFocus.dispose);
+    final canvasFocus = FocusNode();
+    addTearDown(canvasFocus.dispose);
     final scrubs = <(double, ScrubPhase)>[];
     final adjustments = <CoordinateAdjustment>[];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: OrbitInstrument(
-            palette: palette,
-            frame: frame,
-            paths: [
-              [point(0, 0), point(2, 0)],
-              [point(0, 3.5), point(2, 3.5)],
-              [point(0, -1), point(2, -1)],
-            ],
-            gaps: const {},
-            traceCoordinates: [at('0'), at('2')],
-            guideReading: 'mask',
-            scopes: const [
-              (
-                stream: 'signal',
-                line: 2,
-                start: 0.0,
-                end: 2.0,
-                startClosed: true,
-                endClosed: true,
-                point: false,
-                wins: [true, true],
-              ),
-            ],
-            staleMarks: const {},
-            onInspect: () => inspections++,
-            onInspectGuide: (stream) {
-              expect(stream, 'mask');
-              gapInspections++;
-            },
-            onOpenSource: () => openedSource++,
-            onReadAcrossEdits: (stream, shown) => replayed = (stream, shown),
-            readingFocusNode: readingFocus,
-            onViews: (_, _) {},
-            onPlayback: () => playbacks++,
-            onScrub: (coordinate, phase) => scrubs.add((coordinate, phase)),
-            onAdjust: adjustments.add,
-            coordinateLabel: '1 s',
-            increasedCoordinateLabel: '1.01 s',
-            decreasedCoordinateLabel: '0.99 s',
+      PreferencesScope(
+        store: preferences,
+        child: MaterialApp(
+          home: Scaffold(
+            body: OrbitInstrument(
+              palette: palette,
+              frame: frame,
+              paths: [
+                [point(0, 0), point(2, 0)],
+                [point(0, 3.5), point(2, 3.5)],
+                [point(0, -1), point(2, -1)],
+              ],
+              gaps: const {},
+              traceCoordinates: [at('0'), at('2')],
+              guideReading: 'mask',
+              scopes: const [
+                (
+                  stream: 'signal',
+                  line: 2,
+                  start: 0.0,
+                  end: 2.0,
+                  startClosed: true,
+                  endClosed: true,
+                  point: false,
+                  wins: [true, true],
+                ),
+              ],
+              staleMarks: const {},
+              onInspect: () => inspections++,
+              onInspectGuide: (stream) {
+                expect(stream, 'mask');
+                gapInspections++;
+              },
+              onOpenSource: () => openedSource++,
+              onReadAcrossEdits: (stream, shown) => replayed = (stream, shown),
+              readingFocusNode: readingFocus,
+              onViews: (_, _) {},
+              onPlayback: () => playbacks++,
+              focusNode: canvasFocus,
+              onScrub: (coordinate, phase) => scrubs.add((coordinate, phase)),
+              onAdjust: adjustments.add,
+              coordinateLabel: '1 s',
+              increasedCoordinateLabel: '1.01 s',
+              decreasedCoordinateLabel: '0.99 s',
+            ),
           ),
         ),
       ),
@@ -394,10 +425,13 @@ mask() { [⇒] : signal(), }
     await drag.moveTo(const Offset(450, 436));
     await tester.pump();
     await drag.up();
+    expect(tester.binding.transientCallbackCount, greaterThan(0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(scrubs.first.$2, ScrubPhase.start);
     expect(scrubs.last.$2, ScrubPhase.end);
-    expect(scrubs.first.$1, closeTo(0.5, 0.06));
-    expect(scrubs.last.$1, closeTo(1.45, 0.06));
+    expect(scrubs.first.$1, 1.0);
+    expect(scrubs.last.$1, closeTo(1.95, 0.06));
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     expect(adjustments, contains(CoordinateAdjustment.increase));
     final adjustable = tester.getSemantics(scrubber);
@@ -410,6 +444,65 @@ mask() { [⇒] : signal(), }
     expect(scrubs.last.$2, ScrubPhase.move);
     await cancelled.cancel();
     expect(scrubs.last, (1.0, ScrubPhase.end));
+
+    final label = find.text('mask  no value');
+    final initial = tester.getTopLeft(label);
+    final countBeforeZoom = scrubs.length;
+    await tester.sendEventToBinding(
+      const PointerScrollEvent(
+        position: Offset(100, 100),
+        scrollDelta: Offset(0, -120),
+      ),
+    );
+    await tester.pump();
+    expect(tester.getTopLeft(label), isNot(initial));
+    expect(scrubs, hasLength(countBeforeZoom));
+    await tester.sendEventToBinding(
+      const PointerScrollEvent(
+        position: Offset(100, 100),
+        scrollDelta: Offset(0, 120),
+      ),
+    );
+    await tester.pump();
+    expect((tester.getTopLeft(label) - initial).distance, lessThan(0.01));
+    canvasFocus.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+    await tester.pump();
+    expect(tester.getTopLeft(label), initial);
+    await tester.sendKeyEvent(LogicalKeyboardKey.f7);
+    await tester.pump();
+    expect(
+      tester.getSemantics(find.bySemanticsLabel(RegExp('VISN canvas'))).value,
+      'Zoom 125 percent',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+    await tester.pump();
+    expect((tester.getTopLeft(label) - initial).distance, lessThan(0.01));
+    final canvasSemantics = tester.getSemantics(
+      find.bySemanticsLabel(RegExp('VISN canvas')),
+    );
+    final zoomAction = CustomSemanticsAction.getIdentifier(
+      const CustomSemanticsAction(label: 'Zoom in'),
+    );
+    expect(
+      canvasSemantics.getSemanticsData().customSemanticsActionIds,
+      contains(zoomAction),
+    );
+    canvasSemantics.owner!.performAction(
+      canvasSemantics.id,
+      SemanticsAction.customAction,
+      zoomAction,
+    );
+    await tester.pump();
+    expect(
+      tester.getSemantics(find.bySemanticsLabel(RegExp('VISN canvas'))).value,
+      'Zoom 125 percent',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+    await tester.pump();
+    expect(find.byTooltip('Zoom in'), findsNothing);
+    expect(find.byTooltip('Zoom out'), findsNothing);
     await tester.tap(find.byType(TextButton).first);
     expect(inspections, 1);
     await tester.tap(find.text('mask  no value'));
@@ -509,6 +602,57 @@ mask() { [⇒] : signal(), }
       tester.getRect(find.byType(GapSlip)).top,
       greaterThan(gapBounds.bottom),
     );
+
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Scaffold(
+            body: SingleChildScrollView(
+              controller: scroll,
+              child: SizedBox(
+                height: 1000,
+                child: OrbitInstrument(
+                  palette: palette,
+                  frame: frame,
+                  paths: [
+                    [point(0, 0), point(2, 0)],
+                    [point(0, 3.5), point(2, 3.5)],
+                    [point(0, -1), point(2, -1)],
+                  ],
+                  gaps: const {},
+                  traceCoordinates: [at('0'), at('2')],
+                  guideReading: 'mask',
+                  staleMarks: const {},
+                  onInspect: () {},
+                  onViews: (_, _) {},
+                  onPlayback: () {},
+                  onScrub: (coordinate, phase) =>
+                      scrubs.add((coordinate, phase)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.sendEventToBinding(
+      const PointerScrollEvent(
+        position: Offset(400, 200),
+        scrollDelta: Offset(0, 120),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+    final reducedDrag = await tester.startGesture(const Offset(300, 180));
+    await reducedDrag.moveTo(const Offset(400, 180));
+    await tester.pump();
+    await reducedDrag.up();
+    expect(scrubs.last.$2, ScrubPhase.end);
+    expect(tester.binding.transientCallbackCount, 0);
 
     semantics.dispose();
     expect(tester.takeException(), isNull);

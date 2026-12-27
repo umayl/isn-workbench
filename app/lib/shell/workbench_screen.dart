@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:isn_core/isn_core.dart';
 
 import '../canvas/falling_ball.dart';
 import '../canvas/orbit_instrument.dart';
@@ -15,7 +17,16 @@ import '../preferences/settings/settings_window.dart';
 import '../preferences/workbench_theme.dart';
 import '../region_scroll.dart';
 import '../study/engine.dart';
+import '../intake/intake_issue.dart';
+import '../trail/share_files.dart';
+import '../trail/share_identity.dart';
+import '../trail/share_import.dart';
+import '../trail/share_link.dart';
+import '../trail/share_menu.dart';
+import '../trail/share_system.dart';
+import '../trail/trail_document.dart';
 import '../trail/trail_graph.dart';
+import '../trail/trail_store.dart';
 import '../trail/trail_view.dart';
 import 'site_example.dart';
 import 'coordinate_display.dart';
@@ -56,7 +67,16 @@ class WorkbenchScreen extends StatefulWidget {
   State<WorkbenchScreen> createState() => _WorkbenchScreenState();
 }
 
-enum _StudyCommand { source, views, intake, search, undo, returnToExample }
+enum _StudyCommand {
+  source,
+  views,
+  intake,
+  openTrail,
+  share,
+  search,
+  undo,
+  returnToExample,
+}
 
 class _WorkbenchScreenState extends State<WorkbenchScreen>
     with SingleTickerProviderStateMixin {
@@ -73,6 +93,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
 
   final _slider = FocusNode(debugLabel: 'Scrubber');
   final _editor = FocusNode(debugLabel: 'Source');
+  final _sourceEpoch = ValueNotifier<int>(0);
   final _studyControl = FocusNode(debugLabel: 'Study menu');
   final _viewAnchor = GlobalKey();
   ShellBridgeEngine? _engine;
@@ -80,6 +101,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   StreamSubscription<WorkbenchState>? _subscription;
   ExampleLink? _exampleLink;
   SiteStudy? _siteStudy;
+  SharedTrail? _sharedStudy;
   PlaybackController? _player;
   double _rate = 1;
   Future<IsnStudyEngine>? _thumbEngine;
@@ -91,7 +113,10 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   (RevisionId, String)? _traceKey;
   InstrumentTrace _traceResult = _emptyTrace;
   String? _problem;
+  String? _notice;
   bool _opening = true;
+  bool _openedTrail = false;
+  bool _rawTrail = false;
 
   OrbitTheme get _palette => widget.palette;
   WorkbenchState? get _state => _controller?.state;
@@ -109,37 +134,91 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     unawaited(_open());
   }
 
-  Future<void> _open() async {
+  Future<void> _open({SharedTrail? imported, bool remember = true}) async {
     setState(() {
       _opening = true;
       _problem = null;
     });
     ShellBridgeEngine? pending;
+    WorkbenchController? pendingController;
     try {
-      await _subscription?.cancel();
-      await _controller?.close();
-      await _engine?.close();
-      if (!mounted) return;
       final address = Uri.base;
-      _exampleLink = ExampleLink.fromUri(address);
-      final site = await SiteStudy.load(address);
+      final shared = imported ?? readShareLink(address);
+      final resume =
+          imported == null &&
+              shared == null &&
+              address.fragment.isEmpty &&
+              !address.queryParameters.containsKey('snapshot')
+          ? resumeOpenedTrail()
+          : null;
+      final example = shared == null && resume == null
+          ? ExampleLink.fromUri(address)
+          : null;
+      final site = shared == null && resume == null
+          ? await SiteStudy.load(address)
+          : null;
       if (!mounted) return;
+      SharedTrail? opening;
+      if (resume != null) {
+        final graph = await widget.trail.restore(resume.study);
+        if (graph == null || !graph.nodes.containsKey(graph.cursor)) {
+          throw StateError('The opened trail is no longer available.');
+        }
+        final context = graph.nodes[graph.cursor]!.context;
+        opening = (
+          scope: ShareScope.trail,
+          study: resume.study,
+          graph: graph,
+          active: (
+            model: context.model,
+            view: context.view,
+            coordinate: graph.cursor == resume.cursor
+                ? resume.coordinate
+                : context.coordinate,
+          ),
+          readingQuery: resume.readingQuery,
+          alsoRead: resume.alsoRead,
+          queries: resume.queries,
+        );
+      }
+      if (shared != null) {
+        final store = widget.trail;
+        if (store is! PersistentTrailStore) {
+          throw StateError('This trail store cannot open a shared study.');
+        }
+        final identity = sharedStudyIdentity(
+          imported == null
+              ? address.fragment
+              : 'file:${DateTime.now().microsecondsSinceEpoch}',
+        );
+        opening = rehomeSharedTrail(shared, identity);
+        final restored = await store.restore(identity);
+        if (restored == null) {
+          await store.installNew(identity, opening.graph);
+        } else if (!sameBaseline(restored, opening.graph.root!.context)) {
+          throw StateError('The saved study does not match this share.');
+        }
+      }
       pending = await ShellBridgeEngine.open(
         widget.module,
-        readingQuery: site?.readingQuery ?? 'height',
-        alsoRead: site == null ? const ['seen'] : const [],
-        queries: site == null
-            ? const {
-                'height': 'height({coordinate})',
-                'seen': 'seen({coordinate})',
-              }
-            : const {},
+        readingQuery: opening?.readingQuery ?? site?.readingQuery ?? 'height',
+        alsoRead:
+            opening?.alsoRead ?? (site == null ? const ['seen'] : const []),
+        queries:
+            opening?.queries ??
+            (site == null
+                ? const {
+                    'height': 'height({coordinate})',
+                    'seen': 'seen({coordinate})',
+                  }
+                : const {}),
       );
       if (!mounted) {
         await pending.close();
         return;
       }
-      var initial = site?.initial ?? initialStudy;
+      var initial =
+          opening?.graph.root?.context ?? site?.initial ?? initialStudy;
       if (site != null) {
         final restored = await widget.trail.restore(initial.model.study);
         if (restored != null && !sameBaseline(restored, initial)) {
@@ -166,25 +245,62 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         trail: widget.trail,
         initial: initial,
         intake: widget.intake,
-        initialLabel: site == null
+        initialLabel: opening != null
+            ? 'Opened shared study'
+            : site == null
             ? 'Opened study'
             : 'Opened ${site.title} @ ${site.revision.substring(0, 12)}',
       );
+      pendingController = controller;
+      if (opening != null &&
+          controller.state.trail.cursor == opening.graph.cursor &&
+          sameModel(controller.state.displayed.model, opening.active.model)) {
+        await controller.dispatch(
+          ScrubTo(opening.active.coordinate, ScrubPhase.end),
+        );
+      }
+      if (!mounted) {
+        await controller.close();
+        await pending.close();
+        return;
+      }
+      if (remember && imported != null && opening != null) {
+        rememberOpenedTrail((
+          study: opening.study,
+          cursor: opening.graph.cursor,
+          coordinate: opening.active.coordinate,
+          readingQuery: opening.readingQuery,
+          alsoRead: opening.alsoRead,
+          queries: opening.queries,
+        ));
+      }
+      await _subscription?.cancel();
+      await _controller?.close();
+      await _engine?.close();
       if (!mounted) {
         await controller.close();
         await pending.close();
         return;
       }
       _engine = pending;
+      pendingController = null;
       _subscription = controller.changes.listen(_update);
       setState(() {
         _controller = controller;
         _siteStudy = site;
+        _sharedStudy = opening;
+        if (imported == null) {
+          _openedTrail = resume != null;
+          _rawTrail = false;
+        }
+        _exampleLink = example;
         _opening = false;
         _traceKey = null;
       });
+      _sourceEpoch.value++;
       _update(controller.state);
     } on Object catch (error) {
+      await pendingController?.close();
       await pending?.close();
       if (mounted) {
         setState(() {
@@ -343,6 +459,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     unawaited(_engine?.close());
     _slider.dispose();
     _editor.dispose();
+    _sourceEpoch.dispose();
     _studyControl.dispose();
     super.dispose();
   }
@@ -360,6 +477,12 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         const SingleActivator(LogicalKeyboardKey.comma, meta: true): _settings,
         const SingleActivator(LogicalKeyboardKey.keyK, control: true): _search,
         const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _search,
+        const SingleActivator(
+          LogicalKeyboardKey.keyS,
+          alt: true,
+          shift: true,
+        ): () =>
+            _share(),
         const SingleActivator(LogicalKeyboardKey.f6): _focusNext,
         const SingleActivator(LogicalKeyboardKey.f6, shift: true): () =>
             _focusNext(reverse: true),
@@ -428,6 +551,15 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                                       ? () => unawaited(_open())
                                       : () => setState(() => _problem = null),
                                   child: Text(problem, maxLines: 2),
+                                ),
+                              ),
+                            if (_notice case final notice?)
+                              Semantics(
+                                liveRegion: true,
+                                child: TextButton(
+                                  onPressed: () =>
+                                      setState(() => _notice = null),
+                                  child: Text(notice, maxLines: 2),
                                 ),
                               ),
                             Expanded(
@@ -511,6 +643,8 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         _menu('ISN source', _StudyCommand.source),
         _menu('Draw this differently', _StudyCommand.views),
         _menu('Import…', _StudyCommand.intake),
+        _menu('Open trail…', _StudyCommand.openTrail),
+        _menu('Share…', _StudyCommand.share),
         _menu('Search actions', _StudyCommand.search),
         _menu('Undo model edit', _StudyCommand.undo),
         if (_exampleLink != null)
@@ -520,10 +654,11 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         focusNode: _studyControl,
         onPressed: menu.isOpen ? menu.close : menu.open,
         child: Semantics(
-          label: 'Study: ${_siteStudy?.title ?? 'Falling ball'}',
+          label:
+              'Study: ${_siteStudy?.title ?? (_sharedStudy == null ? 'Falling ball' : 'Shared study')}',
           excludeSemantics: true,
           child: Text(
-            '${_siteStudy?.title ?? 'Falling ball'} ▾',
+            '${_siteStudy?.title ?? (_sharedStudy == null ? 'Falling ball' : 'Shared study')} ▾',
             style: const TextStyle(fontStyle: FontStyle.italic),
           ),
         ),
@@ -556,6 +691,10 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         _viewMenu(context, null);
       case _StudyCommand.intake:
         _intake();
+      case _StudyCommand.openTrail:
+        unawaited(_openTrail());
+      case _StudyCommand.share:
+        _share();
       case _StudyCommand.search:
         _search();
       case _StudyCommand.undo:
@@ -563,6 +702,281 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         unawaited(_send(const UndoModelEdit()));
       case _StudyCommand.returnToExample:
         _exampleLink?.goBack();
+    }
+  }
+
+  Future<void> _openTrail() async {
+    try {
+      final file = await openIsnFile();
+      if (file == null) return;
+      if (!file.name.toLowerCase().endsWith('.trail.isn')) {
+        throw const FormatException('Choose a .trail.isn file.');
+      }
+      final core = await IsnCore.open(module: widget.module);
+      final SharedTrail shared;
+      final warnings = <TrailDocumentWarning>[];
+      try {
+        shared = await readTrailDocument(
+          file.text,
+          respondThrough(core),
+          onWarning: warnings.add,
+        );
+      } finally {
+        await core.close();
+      }
+      if (mounted) {
+        final previous = _controller;
+        await _open(imported: shared);
+        if (mounted && _controller != previous) {
+          setState(() {
+            _openedTrail = true;
+            _rawTrail = false;
+            if (warnings.isNotEmpty) {
+              _notice = warnings
+                  .map((warning) => 'Line ${warning.line}: ${warning.message}')
+                  .join('\n');
+            }
+          });
+          _sourceEpoch.value++;
+        }
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() => _problem = 'Could not open the trail. $error');
+      }
+    }
+  }
+
+  Future<void> _toggleTrailSource() async {
+    final state = _state;
+    if (state == null || _opening) return;
+    try {
+      final core = await IsnCore.open(module: widget.module);
+      final SharedTrail shared;
+      final warnings = <TrailDocumentWarning>[];
+      try {
+        if (_rawTrail) {
+          shared = await readTrailDocument(
+            state.draft.source,
+            respondThrough(core),
+            onWarning: warnings.add,
+          );
+        } else {
+          if (state.draft.source != state.displayed.model.source) {
+            throw const TrailDocumentException(
+              'Save or resolve the current draft before editing the trail as ISN.',
+            );
+          }
+          final source = _sharedStudy;
+          if (source == null) {
+            throw const TrailDocumentException('No opened trail is available.');
+          }
+          final active =
+              (_controller?.previewFrame ?? state.frame)?.request.context ??
+              state.displayed;
+          final document = await writeTrailDocument(
+            shared: (
+              scope: ShareScope.trail,
+              study: active.model.study,
+              graph: state.trail,
+              active: active,
+              readingQuery: source.readingQuery,
+              alsoRead: source.alsoRead,
+              queries: source.queries,
+            ),
+            draftSource: state.draft.source,
+            respond: respondThrough(core),
+          );
+          final model = active.model;
+          final view = active.view;
+          final TrailContext raw = (
+            model: (
+              study: model.study,
+              id: model.id,
+              source: document.text,
+              inputs: const <String, String>{},
+              imports: const <ImportArtifact>[],
+            ),
+            view: (
+              id: view.id,
+              label: view.label,
+              source: view.source,
+              query: view.query,
+              spread: view.spread,
+              origin: view.origin,
+              acceptedBindings: null,
+            ),
+            coordinate: active.coordinate,
+          );
+          final TrailNode root = (
+            id: '1',
+            parent: null,
+            kind: TrailKind.initial,
+            context: raw,
+            reverts: null,
+            label: 'Opened trail as ISN',
+            touched: const [],
+          );
+          shared = (
+            scope: ShareScope.trail,
+            study: model.study,
+            graph: (cursor: root.id, nodes: {root.id: root}),
+            active: raw,
+            readingQuery: source.readingQuery,
+            alsoRead: source.alsoRead,
+            queries: source.queries,
+          );
+        }
+      } finally {
+        await core.close();
+      }
+      if (!mounted) return;
+      final current = _state;
+      if (current == null ||
+          current.trail != state.trail ||
+          current.draft.generation != state.draft.generation ||
+          current.selected != state.selected ||
+          current.preview != state.preview) {
+        throw const TrailDocumentException(
+          'The study changed while opening; try again.',
+        );
+      }
+      final previous = _controller;
+      await _open(imported: shared, remember: _rawTrail);
+      if (mounted && _controller != previous) {
+        setState(() {
+          _rawTrail = !_rawTrail;
+          if (warnings.isNotEmpty) {
+            _notice = warnings
+                .map((warning) => 'Line ${warning.line}: ${warning.message}')
+                .join('\n');
+          }
+        });
+        _sourceEpoch.value++;
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() => _problem = 'Could not switch trail mode. $error');
+        _sourceEpoch.value++;
+      }
+    }
+  }
+
+  Future<void> _share([Offset? point]) async {
+    final state = _state;
+    if (state == null) return;
+    final previewTicket = _controller?.previewFrame?.request.ticket;
+    final box = _studyControl.context?.findRenderObject() as RenderBox?;
+    final position =
+        point ?? box?.localToGlobal(Offset(0, box.size.height)) ?? Offset.zero;
+    final choice = await showTrailShareMenu(
+      context: context,
+      position: position,
+      palette: _palette,
+      hasDraft: state.draft.source != state.displayed.model.source,
+      hasImports: state.displayed.model.imports.isNotEmpty,
+      canSystemShare: canSystemShare,
+    );
+    if (choice == null || !mounted) return;
+    try {
+      final current = _state;
+      if (current == null ||
+          current.trail != state.trail ||
+          current.draft.generation != state.draft.generation ||
+          _controller?.previewFrame?.request.ticket != previewTicket ||
+          current.frame?.request.ticket != state.frame?.request.ticket) {
+        throw const ShareLinkException(
+          'The study changed while Share was open. Open Share again.',
+        );
+      }
+      String? notice;
+      final title =
+          _siteStudy?.title ??
+          (_sharedStudy == null ? 'falling-ball' : 'shared-study');
+      final name = title.trim().replaceAll(RegExp(r'[^\w-]+'), '-');
+      final stem = name.isEmpty ? 'study' : name;
+      if (choice == ShareAction.program) {
+        notice = await saveIsnFile('$stem.isn', state.draft.source);
+      } else {
+        final active =
+            (_controller?.previewFrame ?? state.frame)?.request.context ??
+            state.displayed;
+        final readingQuery =
+            _sharedStudy?.readingQuery ?? _siteStudy?.readingQuery ?? 'height';
+        final alsoRead =
+            _sharedStudy?.alsoRead ??
+            (_siteStudy == null ? const ['seen'] : const <String>[]);
+        final queries =
+            _sharedStudy?.queries ??
+            (_siteStudy == null
+                ? const {
+                    'height': 'height({coordinate})',
+                    'seen': 'seen({coordinate})',
+                  }
+                : const <String, String>{});
+        final shared = (
+          scope: ShareScope.trail,
+          study: active.model.study,
+          graph: state.trail,
+          active: active,
+          readingQuery: readingQuery,
+          alsoRead: alsoRead,
+          queries: queries,
+        );
+        if (choice == ShareAction.trailFile) {
+          final core = await IsnCore.open(module: widget.module);
+          final TrailDocument document;
+          try {
+            document = await writeTrailDocument(
+              shared: shared,
+              draftSource: state.draft.source,
+              respond: respondThrough(core),
+            );
+          } finally {
+            await core.close();
+          }
+          notice = await saveIsnFile('$stem.trail.isn', document.text);
+        } else {
+          if (!kIsWeb ||
+              !Uri.base.hasScheme ||
+              (Uri.base.scheme != 'http' && Uri.base.scheme != 'https')) {
+            throw const ShareLinkException(
+              'Sharing links is available from the web workbench.',
+            );
+          }
+          final url = createShareLink(
+            base: Uri.base,
+            study: shared.study,
+            graph: shared.graph,
+            active: shared.active,
+            scope: choice == ShareAction.moment || choice == ShareAction.system
+                ? ShareScope.moment
+                : ShareScope.trail,
+            readingQuery: shared.readingQuery,
+            alsoRead: shared.alsoRead,
+            queries: shared.queries,
+          );
+          if (choice == ShareAction.system) {
+            if (await systemShare(url)) notice = 'Share sheet opened';
+          } else {
+            await Clipboard.setData(ClipboardData(text: url.toString()));
+            notice = 'Link copied';
+          }
+        }
+      }
+      if (mounted && notice != null) {
+        setState(() {
+          _notice = notice;
+          _problem = null;
+        });
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          _notice = null;
+          _problem = 'Could not share. $error';
+        });
+      }
     }
   }
 
@@ -578,6 +992,17 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     module: widget.module,
     onEdit: (source) => unawaited(_send(EditSource(source))),
     onUndo: () => _command(_StudyCommand.undo),
+    headerAction: !_openedTrail
+        ? null
+        : TextButton(
+            onPressed: _opening ? null : () => unawaited(_toggleTrailSource()),
+            style: TextButton.styleFrom(
+              foregroundColor: _palette.secondary,
+              textStyle: TextStyle(fontFamily: _palette.uiFont, fontSize: 13),
+            ),
+            child: Text(_rawTrail ? 'Back to trail' : 'Edit as ISN'),
+          ),
+    message: focusNode != null && _rawTrail ? _problem : null,
   );
 
   void _showSource() {
@@ -600,11 +1025,18 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
               child: Column(
                 children: [
                   Expanded(
-                    child: StreamBuilder(
-                      stream: controller.changes,
-                      initialData: controller.state,
-                      builder: (context, snapshot) =>
-                          _source(snapshot.data!, focusNode: focus),
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _sourceEpoch,
+                      builder: (context, _, _) {
+                        final current = _controller ?? controller;
+                        return StreamBuilder(
+                          key: ObjectKey(current),
+                          stream: current.changes,
+                          initialData: current.state,
+                          builder: (context, snapshot) =>
+                              _source(snapshot.data!, focusNode: focus),
+                        );
+                      },
                     ),
                   ),
                   Align(
@@ -968,13 +1400,18 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     ),
   );
 
-  Widget _trail(WorkbenchState state) => TrailView(
-    state: state,
-    reduceMotion: _reduceMotion,
-    onAction: (action) {
-      if (action is ReturnToTrail) setState(_stop);
-      unawaited(_send(action));
-    },
+  Widget _trail(WorkbenchState state) => GestureDetector(
+    behavior: HitTestBehavior.translucent,
+    onSecondaryTapDown: (details) => _share(details.globalPosition),
+    onLongPressStart: (details) => _share(details.globalPosition),
+    child: TrailView(
+      state: state,
+      reduceMotion: _reduceMotion,
+      onAction: (action) {
+        if (action is ReturnToTrail) setState(_stop);
+        unawaited(_send(action));
+      },
+    ),
   );
 
   void _viewMenu(BuildContext context, Offset? global) {
@@ -1182,6 +1619,8 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
               ('Draw this differently', _StudyCommand.views),
               ('Undo model edit', _StudyCommand.undo),
               ('Import…', _StudyCommand.intake),
+              ('Open trail…', _StudyCommand.openTrail),
+              ('Share…', _StudyCommand.share),
             ])
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(context, command),

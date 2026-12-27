@@ -23,6 +23,8 @@ class SourceWorkspace extends StatefulWidget {
     this.module,
     this.semantics,
     this.semanticsPause = const Duration(milliseconds: 120),
+    this.headerAction,
+    this.message,
   });
 
   final WorkbenchState state;
@@ -34,6 +36,8 @@ class SourceWorkspace extends StatefulWidget {
   final String? module;
   final SourceSemantics? semantics;
   final Duration semanticsPause;
+  final Widget? headerAction;
+  final String? message;
 
   @override
   State<SourceWorkspace> createState() => _SourceWorkspaceState();
@@ -212,6 +216,7 @@ class _SourceWorkspaceState extends State<SourceWorkspace> {
                     ),
                   ),
                 ),
+                ?widget.headerAction,
                 ListenableBuilder(
                   listenable: widget.focusNode,
                   builder: (context, child) => widget.focusNode.hasFocus
@@ -231,6 +236,11 @@ class _SourceWorkspaceState extends State<SourceWorkspace> {
                 ),
               ],
             ),
+            if (widget.message case final message?)
+              Semantics(
+                liveRegion: true,
+                child: Text(message, style: TextStyle(color: palette.issue)),
+              ),
             Expanded(
               child: LayoutBuilder(
                 builder: (context, box) => Row(

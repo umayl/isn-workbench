@@ -1,0 +1,41 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:isn_workbench/trail/share_identity_io.dart';
+
+void main() {
+  test('opened trail survives a new storage instance and replaces its pointer', () {
+    final directory = Directory(
+      'test${Platform.pathSeparator}trail${Platform.pathSeparator}.resume-test',
+    );
+    addTearDown(() {
+      if (directory.existsSync()) directory.deleteSync(recursive: true);
+    });
+    final first = (
+      study: 'shared:first',
+      cursor: '2',
+      coordinate: (key: '1/3', display: '⅓', number: 1 / 3),
+      readingQuery: 'v',
+      alsoRead: <String>['g'],
+      queries: <String, String>{'v': 'v({coordinate})'},
+    );
+    final second = (
+      study: 'shared:second',
+      cursor: '3',
+      coordinate: (key: 'π', display: 'π', number: null as double?),
+      readingQuery: 'x',
+      alsoRead: <String>[],
+      queries: <String, String>{},
+    );
+    final writer = FileOpenedTrailResume(directory);
+    expect(writer.read(), isNull);
+    writer.write(first);
+    final reader = FileOpenedTrailResume(directory);
+    expect(reader.read()!.study, first.study);
+    expect(reader.read()!.coordinate, first.coordinate);
+    expect(reader.read()!.queries, first.queries);
+    writer.write(second);
+    expect(reader.read()!.study, second.study);
+    expect(reader.read()!.coordinate, second.coordinate);
+  });
+}

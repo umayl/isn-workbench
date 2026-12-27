@@ -2,6 +2,7 @@ import '../contracts/workbench.dart';
 import 'storage/trail_storage.dart';
 import 'trail_codec.dart';
 import 'trail_graph.dart';
+import 'share_link.dart';
 
 /// A [TrailStore] that keeps every study's whole graph and cursor in one
 /// durable text, replaced atomically on each change. An append and its
@@ -17,6 +18,20 @@ final class PersistentTrailStore implements TrailStore {
   final TrailStorage storage;
   final _graphs = <StudyId, TrailGraph?>{};
   final _queues = <StudyId, Future<void>>{};
+
+  /// Installs a validated imported graph in one durable write. Never replaces
+  /// an existing study, including one whose stored graph cannot be decoded.
+  Future<void> installNew(StudyId study, TrailGraph graph) =>
+      _serial(study, () async {
+        validateSharedGraph(study, graph);
+        if (await _load(study) != null) {
+          throw TrailRejected('A trail already exists for $study');
+        }
+        await _save(study, (
+          cursor: graph.cursor,
+          nodes: Map.unmodifiable(graph.nodes),
+        ));
+      });
 
   @override
   Future<TrailGraph?> restore(StudyId study) =>

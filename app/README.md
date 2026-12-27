@@ -150,3 +150,28 @@ without erasing later choices. Opening a pinned site example starts a
 fresh trail. The full trail view, editor, repository intake, solvers,
 and Settings are not yet connected. See [the contract](WORKBENCH-CONTRACT.md)
 for the site handoff, ownership, and acceptance journey.
+
+The Share menu is available from the trail context menu, Study menu, action
+search, or Alt+Shift+S. Moment links contain only the displayed moment;
+full-trail links retain branches, the active coordinate, bindings and pinned
+import contents. Links are compressed into the URL fragment; links over
+8 KiB are rejected with an instruction to save a file instead. System share
+is offered on supporting browsers. Save program keeps the exact draft; a
+trail or link contains only published revisions and the menu warns when a
+draft is excluded.
+
+Save trail writes a `.trail.isn` file with the trail, version directory and
+pinned definition versions, plus readable workbench metadata for exact
+restoration. Open trail validates the file before creating a separate study.
+Stored definitions can be edited; references are restored to their original
+names. Edits to pinned imports, bindings or overlapping provenance are
+rejected rather than silently changing the recorded context. An unused
+stored version is reported with its line number and is not retained. The
+source header's Edit as ISN opens a separate ordinary program; Back to trail
+re-parses its current draft and leaves it intact on error. Browser history and
+desktop application storage remember an opened trail for reload.
+
+Current limitations: directory or trail-structure edits are reported rather
+than imported. Coordinates that depend on model definitions cannot yet be
+exported as a trail file. Reading and image saves are not available from
+Share yet. Browser and visual acceptance remain unverified.

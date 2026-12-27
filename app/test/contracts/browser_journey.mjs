@@ -17,6 +17,7 @@ const sitePositionOnly = process.argv.includes('--site-position');
 const viewportOnly = process.argv.includes('--viewports');
 const compactGapOnly = process.argv.includes('--compact-gap');
 const compactReadingOnly = process.argv.includes('--compact-reading');
+const compactScrubOnly = process.argv.includes('--compact-scrub');
 const settingsOnly = process.argv.includes('--settings');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const inputActions = [];
@@ -475,6 +476,35 @@ async function exerciseCompactGap() {
   console.log('Compact real gap inspected at 1.7, recorded in trail and closed by Escape.');
 }
 
+async function exerciseCompactScrub() {
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 453, height: 292, deviceScaleFactor: 1, mobile: false,
+  });
+  await tab.send('Page.navigate', {url: app});
+  await waitFor('height 0\\.30625');
+  await waitFor('supported authored scopes');
+  await tab.send('Input.dispatchMouseEvent', {
+    type: 'mousePressed', x: 225, y: 155, button: 'left', buttons: 1, clickCount: 1,
+  });
+  for (const [x, y] of [[235, 147], [260, 132], [280, 120], [300, 106]]) {
+    await tab.send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved', x, y, button: 'left', buttons: 1,
+    });
+    await sleep(100);
+  }
+  await waitFor('provisional, not a trail step');
+  await capture('compact-scrub-held');
+  await tab.send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased', x: 300, y: 106, button: 'left', buttons: 0, clickCount: 1,
+  });
+  await sleep(500);
+  assert.equal(await evalPage(semanticRect, 'provisional, not a trail step'), null);
+  assert.equal(await evalPage(semanticRect, '^Step 2,'), null);
+  const coordinate = await evalPage(semanticRect, '^Coordinate [0-9.]+ seconds$');
+  assert.ok(coordinate && !coordinate.label.includes('2.25 seconds'), 'Mouse drag did not change coordinate');
+  console.log(`Compact mouse scrub passed: ${coordinate.label}; provisional trail cleared.`);
+}
+
 async function exerciseCompactReading() {
   const fraction = '3004041937984268273/9223372036854775808';
   const midpoint = `midpoint(f, y, aₜ, h, x) {
@@ -590,6 +620,7 @@ try {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
   if (compactGapOnly) await exerciseCompactGap();
+  else if (compactScrubOnly) await exerciseCompactScrub();
   else if (compactReadingOnly) await exerciseCompactReading();
   else if (settingsOnly) await exerciseSettingsShortcut();
   else if (siteOnly || sitePositionOnly) await exerciseSite(sitePositionOnly);

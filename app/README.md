@@ -114,7 +114,8 @@ viewport sizes. Use `--settings` to check the Settings shortcut,
 button and touch controls, including narrow-screen scrolling. For a staged
 build, set `WORKBENCH_URL` to its
 server URL and `WORKBENCH_BUILD` to its output folder.
-Use `--compact-gap` to inspect and close a real gap at 453×292.
+Use `--compact-gap` to inspect and close a real gap at 453×292, and
+`--compact-scrub` to check a physical drag and provisional trail feedback.
 
 ## Export built-in tokens for the site
 

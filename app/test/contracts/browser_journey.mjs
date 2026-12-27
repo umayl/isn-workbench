@@ -277,7 +277,7 @@ async function exerciseStudy() {
   await edit(source(20));
   await waitFor('^Step 6, Model edit: Edited source');
   await waitFor('height 17\\.75');
-  await click('^Branch 2 of 2');
+  await click('^Step 3, Model edit: Edited source, on another branch');
   await returnToStep('^Step 4, Observation: Inspected height',
     '^Return here:.*Observation · revision 3 · .* at 0');
   await waitFor('\\bCoordinate 0 seconds\\b');
@@ -295,7 +295,6 @@ async function exerciseStudy() {
   await tab.send('Page.reload');
   await waitFor('^View: Lanes ▾$');
   await waitFor('^height 14(?:\\s|$)');
-  await click('^Branch 1 of 2');
   await returnToStep('^Step 6, Model edit: Edited source',
     '^Return here:.*Model edit · revision 5 · .* at 2\\.25');
   await waitFor('height 17\\.75');
@@ -433,7 +432,9 @@ async function exerciseSite(positionInput = false) {
 async function exerciseViewports() {
   await tab.send('Page.navigate', {url: app});
   await waitFor('height 0\\.30625');
+  const traceStart = Date.now();
   await waitFor('Floor continued from sampled view outside playback range');
+  console.log(`Real Orbit trace ready ${Date.now() - traceStart}ms after the reading.`);
   for (const [width, height] of [[1440, 900], [1429, 675], [1280, 600], [800, 600], [390, 844], [453, 292]]) {
     await tab.send('Emulation.setDeviceMetricsOverride', {
       width, height, deviceScaleFactor: 1, mobile: false,

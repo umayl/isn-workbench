@@ -74,6 +74,103 @@ void main() {
     expect(session.state.trail.nodes, hasLength(1));
   });
 
+  testWidgets('node markers are centered on the connecting line', (
+    tester,
+  ) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    await tester.pumpWidget(_Host(session, []));
+    await tester.pumpAndSettle();
+    final stop = find.bySemanticsLabel(
+      'Step 1, Start: Opened study, earlier step',
+    );
+    final marker = find.descendant(
+      of: stop,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is CustomPaint &&
+            widget.painter.runtimeType.toString() == '_TrailMarker',
+      ),
+    );
+    final connector = find
+        .byWidgetPredicate(
+          (widget) =>
+              widget is CustomPaint &&
+              widget.painter.runtimeType.toString() == '_LinePainter',
+        )
+        .first;
+    final painter = tester.widget<CustomPaint>(connector).painter as dynamic;
+    final lineY = tester.getTopLeft(connector).dy + (painter.y as double);
+    final center = tester.getCenter(marker);
+    final ordinal = tester.getRect(find.text('01'));
+    expect(center.dy, closeTo(lineY, 0.01));
+    expect(ordinal.right, closeTo(center.dx - 4, 0.1));
+    expect(ordinal.bottom, closeTo(center.dy - 14, 0.2));
+  });
+
+  testWidgets('hover detail tracks the pointer and stays within the viewport', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    for (final height in [12, 14, 16]) {
+      await tester.runAsync(
+        () => session.dispatch(EditSource(heightModel(height))),
+      );
+    }
+    await tester.pumpWidget(_Host(session, [], reduceMotion: true));
+    await tester.pumpAndSettle();
+    final stop = find.bySemanticsLabel(
+      'Step 3, Model edit: Edited source, earlier step',
+    );
+    final bounds = tester.getRect(stop);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    final first = Offset(bounds.left + 12, bounds.center.dy);
+    await mouse.addPointer(location: first);
+    await tester.pump();
+    final card = find
+        .ancestor(
+          of: find.textContaining('revision 3'),
+          matching: find.byType(FadeTransition),
+        )
+        .first;
+    expect(tester.getCenter(card).dx, closeTo(first.dx, 0.1));
+    final second = Offset(bounds.right - 12, bounds.center.dy);
+    await mouse.moveTo(second);
+    await tester.pump();
+    expect(tester.getCenter(card).dx, closeTo(second.dx, 0.1));
+    expect(tester.getRect(card).left, greaterThanOrEqualTo(0));
+    expect(tester.getRect(card).right, lessThanOrEqualTo(800));
+    await mouse.removePointer();
+
+    tester.view.physicalSize = const Size(300, 600);
+    await tester.pumpAndSettle();
+    final firstStop = find.bySemanticsLabel(
+      'Step 1, Start: Opened study, earlier step',
+    );
+    await tester.ensureVisible(firstStop);
+    await tester.pumpAndSettle();
+    final narrowMouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await narrowMouse.addPointer(location: tester.getCenter(firstStop));
+    await tester.pump();
+    final narrowCard = find
+        .ancestor(
+          of: find.textContaining('Start · revision 1'),
+          matching: find.byType(FadeTransition),
+        )
+        .first;
+    expect(tester.getRect(narrowCard).left, greaterThanOrEqualTo(0));
+    expect(tester.getRect(narrowCard).right, lessThanOrEqualTo(300));
+    await narrowMouse.removePointer();
+  });
+
   testWidgets('a scrub preview is provisional and disappears without a step', (
     tester,
   ) async {
@@ -102,11 +199,73 @@ void main() {
     expect(actions, isEmpty);
     await tester.pumpWidget(show(null));
     await tester.pump();
-    expect(find.textContaining('provisional 2.25'), findsNothing);
+    expect(
+      find.bySemanticsLabel(
+        'Scrubbing from 2.25 to 1.7, provisional, not a trail step',
+      ),
+      findsNothing,
+    );
     expect(session.state.trail.nodes, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
     semantics.dispose();
   });
+
+  for (final reduced in [false, true]) {
+    testWidgets('scrub trace responds to movement, reduced=$reduced', (
+      tester,
+    ) async {
+      final session = (await tester.runAsync(_open))!;
+      addTearDown(() => tester.runAsync(session.close));
+      Widget show(({String from, String to})? preview) => MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomLeft,
+            child: TrailView(
+              state: session.state,
+              onAction: (_) {},
+              scrubPreview: preview,
+              reduceMotion: reduced,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(show(null));
+      await tester.pump();
+      await tester.pumpWidget(show((from: '2.25', to: '1.7')));
+      await tester.pump();
+      final trace = find
+          .ancestor(
+            of: find.text('scrubbing 2.25 → 1.7'),
+            matching: find.byType(SizeTransition),
+          )
+          .first;
+      await tester.pump(const Duration(milliseconds: 60));
+      final underway = tester.getSize(trace).width;
+      await tester.pump(const Duration(milliseconds: 180));
+      final complete = tester.getSize(trace).width;
+      expect(complete, greaterThan(0));
+      if (reduced) {
+        expect(underway, closeTo(complete, 0.01));
+      } else {
+        expect(underway, greaterThan(0));
+        expect(underway, lessThan(complete));
+      }
+
+      await tester.pumpWidget(show((from: '2.25', to: '1.9')));
+      await tester.pump();
+      expect(find.text('scrubbing 2.25 → 1.9'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(
+          'Scrubbing from 2.25 to 1.9, provisional, not a trail step',
+        ),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(show(null));
+      await tester.pump();
+      expect(find.bySemanticsLabel(RegExp(r'^Scrubbing from ')), findsNothing);
+      expect(session.state.trail.nodes, hasLength(1));
+    });
+  }
 
   testWidgets('a provisional scrub is revealed on a long trail', (
     tester,
@@ -138,7 +297,7 @@ void main() {
     await tester.pumpWidget(show(null));
     await tester.pumpWidget(show((from: '2.25', to: '1.7')));
     await tester.pumpAndSettle();
-    final provisional = find.textContaining('provisional 2.25');
+    final provisional = find.textContaining('scrubbing 2.25');
     final bounds = tester.getRect(provisional);
     expect(bounds.right, lessThanOrEqualTo(390));
     expect(bounds.left, greaterThanOrEqualTo(0));
@@ -432,6 +591,285 @@ void main() {
     expect(actions, hasLength(1));
     await mouse.removePointer();
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('physical hover previews and retargets real branch provenance', (
+    tester,
+  ) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    await tester.runAsync(() => session.dispatch(const ReturnToTrail('1')));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(14))));
+    final actions = <WorkbenchAction>[];
+    await tester.pumpWidget(_Host(session, actions));
+    await tester.pump();
+
+    final branch = find.bySemanticsLabel(
+      'Step 2, Model edit: Edited source, on another branch',
+    );
+    final current = find.bySemanticsLabel(
+      'Step 3, Model edit: Edited source, current step',
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(branch));
+    await tester.pump();
+    expect(find.textContaining('revision 2'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 55));
+    final visible = tester.widget<FadeTransition>(
+      find.byWidgetPredicate(
+        (widget) => widget is FadeTransition && widget.alwaysIncludeSemantics,
+      ),
+    );
+    expect(visible.opacity.value, greaterThan(0));
+    expect(visible.opacity.value, lessThan(1));
+
+    await tester.pump(const Duration(milliseconds: 55));
+    await mouse.moveTo(tester.getCenter(current));
+    await tester.pump();
+    expect(find.textContaining('revision 3'), findsOneWidget);
+    expect(actions, isEmpty);
+    expect(session.state.trail.cursor, '3');
+
+    final provenance = find.textContaining('revision 3');
+    final from = tester.getCenter(current);
+    final to = tester.getCenter(provenance);
+    for (var step = 1; step <= 8; step++) {
+      await mouse.moveTo(Offset.lerp(from, to, step / 8)!);
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.textContaining('Current step'), findsOneWidget);
+    expect(find.textContaining('revision 3'), findsOneWidget);
+
+    final cardFade = find
+        .ancestor(
+          of: find.textContaining('revision 3'),
+          matching: find.byType(FadeTransition),
+        )
+        .first;
+    final beforeLeave = tester.widget<FadeTransition>(cardFade).opacity.value;
+    await mouse.moveTo(const Offset(10, 10));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 55));
+    final duringLeave = tester.widget<FadeTransition>(cardFade).opacity.value;
+    expect(duringLeave, lessThan(beforeLeave));
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.textContaining('revision 3'), findsNothing);
+    expect(actions, isEmpty);
+    await mouse.removePointer();
+  });
+
+  testWidgets('keyboard preview supersedes a stationary pointer', (
+    tester,
+  ) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(14))));
+    await tester.pumpWidget(_Host(session, []));
+    await tester.pumpAndSettle();
+    final first = find.bySemanticsLabel(
+      'Step 1, Start: Opened study, earlier step',
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    final point = tester.getCenter(first);
+    await mouse.addPointer(location: point);
+    await tester.pump();
+    await mouse.down(point);
+    await mouse.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(find.textContaining('revision 2'), findsOneWidget);
+
+    final current = find.bySemanticsLabel(
+      'Step 3, Model edit: Edited source, current step',
+    );
+    await mouse.moveTo(tester.getCenter(current));
+    await tester.pump();
+    expect(find.textContaining('revision 3'), findsOneWidget);
+    await mouse.removePointer();
+  });
+
+  for (final (compact, focused, reduced, interrupt) in [
+    (false, false, false, 'none'),
+    (false, true, false, 'none'),
+    (true, false, false, 'none'),
+    (true, true, false, 'none'),
+    (true, true, true, 'none'),
+    (true, true, false, 'keyboard'),
+    (true, true, false, 'touch'),
+    (true, true, false, 'away'),
+    (true, true, false, 'remove'),
+    (true, true, false, 'zero-before'),
+    (true, true, false, 'zero-after'),
+  ]) {
+    testWidgets(
+      'a slow pointer reaches a branch card, compact=$compact focused=$focused reduced=$reduced interrupt=$interrupt',
+      (tester) async {
+        if (compact) {
+          tester.view.physicalSize = const Size(453, 292);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+        }
+        final session = (await tester.runAsync(_open))!;
+        addTearDown(() => tester.runAsync(session.close));
+        if (compact) {
+          for (final height in [10, 12, 14, 16]) {
+            await tester.runAsync(
+              () => session.dispatch(EditSource(heightModel(height))),
+            );
+          }
+          await tester.runAsync(
+            () => session.dispatch(const ReturnToTrail('3')),
+          );
+          await tester.runAsync(
+            () => session.dispatch(EditSource(heightModel(18))),
+          );
+        } else {
+          await tester.runAsync(
+            () => session.dispatch(EditSource(heightModel(12))),
+          );
+          await tester.runAsync(
+            () => session.dispatch(const ReturnToTrail('1')),
+          );
+          await tester.runAsync(
+            () => session.dispatch(EditSource(heightModel(14))),
+          );
+        }
+        final actions = <WorkbenchAction>[];
+        await tester.pumpWidget(_Host(session, actions, reduceMotion: reduced));
+        await tester.pumpAndSettle();
+        if (focused) {
+          await _key(tester, LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+        }
+        final branch = find.bySemanticsLabel(
+          'Step ${compact ? 4 : 2}, Model edit: Edited source, on another branch',
+        );
+        await tester.ensureVisible(branch);
+        await tester.pumpAndSettle();
+        if (compact) {
+          final scroller = tester.state<ScrollableState>(
+            find.ancestor(of: branch, matching: find.byType(Scrollable)).first,
+          );
+          final position = scroller.position;
+          position.jumpTo(
+            (position.pixels - (270 - tester.getCenter(branch).dx)).clamp(
+              position.minScrollExtent,
+              position.maxScrollExtent,
+            ),
+          );
+          await tester.pump();
+        }
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        final from = tester.getCenter(branch);
+        await mouse.addPointer(location: const Offset(5, 5));
+        await mouse.moveTo(from);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 180));
+        final button = find.text('Return here ⏎');
+        final to = tester.getCenter(button);
+        if (compact) {
+          expect((from.dx - to.dx).abs(), greaterThan((from.dy - to.dy).abs()));
+        }
+        for (var step = 1; step <= 20; step++) {
+          await mouse.moveTo(Offset.lerp(from, to, step / 20)!);
+          await tester.pump(const Duration(milliseconds: 120));
+          if (step == 5 || step == 10 || step == 14) {
+            await tester.pump(const Duration(seconds: 1));
+            expect(
+              find.textContaining('revision ${compact ? 4 : 2}'),
+              findsOneWidget,
+            );
+          }
+          if (step == 10 && interrupt != 'none') {
+            if (interrupt == 'keyboard') {
+              await _key(tester, LogicalKeyboardKey.home);
+              expect(find.textContaining('Start · revision 1'), findsOneWidget);
+            } else if (interrupt == 'touch') {
+              final earlier = find.bySemanticsLabel(
+                'Step 3, Model edit: Edited source, earlier step',
+              );
+              await tester.tap(earlier);
+              await tester.pump(const Duration(milliseconds: 400));
+              expect(find.textContaining('revision 3'), findsOneWidget);
+            } else if (interrupt == 'away') {
+              await mouse.moveTo(const Offset(449, 10));
+              await tester.pumpAndSettle();
+              expect(find.textContaining('Current step'), findsOneWidget);
+            } else if (interrupt == 'remove') {
+              await mouse.removePointer();
+              await tester.pump(const Duration(milliseconds: 500));
+              await tester.pumpAndSettle();
+              expect(find.textContaining('Current step'), findsOneWidget);
+            } else {
+              final earlier = find.bySemanticsLabel(
+                'Step 3, Model edit: Edited source, earlier step',
+              );
+              final region = tester.widget<MouseRegion>(
+                find
+                    .ancestor(of: earlier, matching: find.byType(MouseRegion))
+                    .first,
+              );
+              final current = Offset.lerp(from, to, step / 20)!;
+              final next = Offset.lerp(from, to, (step + 1) / 20)!;
+              final entry = interrupt == 'zero-before' ? next : current;
+              region.onEnter!(PointerEnterEvent(position: entry));
+              await tester.pump();
+              expect(find.textContaining('revision 4'), findsOneWidget);
+              if (interrupt == 'zero-before') {
+                await mouse.moveTo(next);
+                await tester.pump();
+              }
+              final exit = interrupt == 'zero-before'
+                  ? Offset.lerp(from, to, (step + 2) / 20)!
+                  : next;
+              region.onExit!(PointerExitEvent(position: exit));
+              await tester.pump();
+              expect(find.textContaining('revision 4'), findsOneWidget);
+              await tester.pump(const Duration(seconds: 1));
+              expect(find.textContaining('revision 4'), findsOneWidget);
+            }
+            expect(actions, isEmpty);
+            if (interrupt != 'remove') await mouse.removePointer();
+            return;
+          }
+        }
+        expect(
+          find.textContaining('revision ${compact ? 4 : 2}'),
+          findsOneWidget,
+        );
+        await mouse.down(to);
+        await mouse.up();
+        await tester.pump();
+        expect((actions.single as ReturnToTrail).node, compact ? '4' : '2');
+        await mouse.removePointer();
+      },
+    );
+  }
+
+  testWidgets('reduced motion keeps hover provenance without animation', (
+    tester,
+  ) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    final actions = <WorkbenchAction>[];
+    await tester.pumpWidget(_Host(session, actions, reduceMotion: true));
+    await tester.pump();
+
+    final earlier = find.bySemanticsLabel(
+      'Step 1, Start: Opened study, earlier step',
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(earlier));
+    await tester.pump();
+    expect(find.textContaining('Start · revision 1'), findsOneWidget);
+    expect(tester.hasRunningAnimations, isFalse);
+    expect(actions, isEmpty);
+    await mouse.removePointer();
   });
 
   testWidgets('touch taps preview and double-tap returns', (tester) async {

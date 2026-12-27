@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/gestures.dart' show GestureBinding, PointerRemovedEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -113,7 +115,8 @@ enum _Place { current, earlier, ahead, aside }
 
 const _draftId = '\u0000draft';
 
-class _TrailViewState extends State<TrailView> {
+class _TrailViewState extends State<TrailView>
+    with SingleTickerProviderStateMixin {
   final _prefer = <TrailId, TrailId>{};
   TrailId? _anchor;
   final _keys = <TrailId, GlobalKey>{};
@@ -121,12 +124,26 @@ class _TrailViewState extends State<TrailView> {
   final _scroll = ScrollController();
   final _trailTarget = GlobalKey();
   final _previewKey = GlobalKey();
+  final _detailCardKey = GlobalKey();
+  final _detailActionKey = GlobalKey();
   final _link = LayerLink();
   final _portal = OverlayPortalController();
+  late final AnimationController _detailMotion;
+  late final CurvedAnimation _detailProgress;
+  late final Animation<Offset> _detailOffset;
   FocusNode? _ownFocus;
   TrailId? _focused;
   TrailId? _hovered;
+  TrailId? _detailId;
+  Timer? _detailLeave;
+  TrailId? _transitId;
   bool _hasFocus = false;
+  bool _detailHovered = false;
+  bool _preferFocusedDetail = false;
+  Offset? _pointerPosition;
+  Offset? _previousPointerPosition;
+  double? _detailAnchorX;
+  int? _pointerDevice;
 
   FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
   TrailGraph get _graph => widget.state.trail;
@@ -139,18 +156,54 @@ class _TrailViewState extends State<TrailView> {
   bool get _hasDraft =>
       widget.state.draft.source != widget.state.displayed.model.source;
 
+  TrailId? get _pointerDetail =>
+      _hovered ?? (_detailHovered ? _detailId : null);
+
+  TrailId? get _detailTarget => _preferFocusedDetail && _hasFocus
+      ? _focused
+      : _pointerDetail ??
+            (_detailLeave?.isActive == true || _transitId != null
+                ? null
+                : (_hasFocus ? _focused : null));
+
   @override
   void initState() {
     super.initState();
+    _detailMotion = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+      reverseDuration: const Duration(milliseconds: 120),
+    );
+    _detailProgress = CurvedAnimation(
+      parent: _detailMotion,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _detailOffset = Tween<Offset>(
+      begin: const Offset(0, 0.08),
+      end: Offset.zero,
+    ).animate(_detailProgress);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_trackPointer);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _portal.show();
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_reduceMotion) return;
+    if (_transitId == null) _detailId = _detailTarget;
+    _detailMotion
+      ..stop()
+      ..value = _detailId == null ? 0 : 1;
+  }
+
+  @override
   void didUpdateWidget(TrailView old) {
     super.didUpdateWidget(old);
     final graph = _graph;
+    final cursorChanged = old.state.trail.cursor != graph.cursor;
     bool visible(({String from, String to})? preview) =>
         preview != null && preview.from != preview.to;
     if (!visible(old.scrubPreview) && visible(widget.scrubPreview)) {
@@ -162,13 +215,16 @@ class _TrailViewState extends State<TrailView> {
         (_) => _reveal(graph.cursor),
       );
     }
-    if (old.state.trail.cursor != graph.cursor) {
+    if (cursorChanged) {
       _pendingTaps.clear();
       _focused = graph.cursor;
       _anchor = null;
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _reveal(graph.cursor),
-      );
+      _transitId = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _reveal(graph.cursor);
+        _retargetDetail(_detailTarget, force: true);
+      });
     }
     if (_focused != null &&
         _focused != _draftId &&
@@ -176,13 +232,212 @@ class _TrailViewState extends State<TrailView> {
       _focused = graph.cursor;
     }
     if (_focused == _draftId && !_hasDraft) _focused = graph.cursor;
+    if (!cursorChanged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            (_detailTarget != null ||
+                (_detailLeave?.isActive != true && _transitId == null))) {
+          _retargetDetail(_detailTarget);
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
     _ownFocus?.dispose();
     _scroll.dispose();
+    _detailLeave?.cancel();
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_trackPointer);
+    _detailProgress.dispose();
+    _detailMotion.dispose();
     super.dispose();
+  }
+
+  void _setHovered(TrailId? id) {
+    if (_hovered == id) return;
+    setState(() => _hovered = id);
+    _retargetPointerDetail();
+  }
+
+  void _setDetailHovered(bool hovered) {
+    if (_detailHovered == hovered) return;
+    setState(() {
+      _detailHovered = hovered;
+      if (hovered) _transitId = null;
+    });
+    _retargetPointerDetail();
+  }
+
+  void _retargetPointerDetail() {
+    _detailLeave?.cancel();
+    if (_transitId != null && !_detailHovered) return;
+    final target = _preferFocusedDetail && _hasFocus
+        ? _focused
+        : _pointerDetail;
+    if (target != null) {
+      _retargetDetail(target);
+      return;
+    }
+    if (_detailId == null) {
+      _retargetDetail(_hasFocus ? _focused : null);
+      return;
+    }
+    _detailLeave = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) _retargetDetail(_detailTarget);
+    });
+  }
+
+  void _trackPointer(PointerEvent event) {
+    if (event is PointerRemovedEvent && event.device == _pointerDevice) {
+      _pointerDevice = null;
+      _pointerPosition = null;
+      _previousPointerPosition = null;
+      if (_transitId != null) {
+        _transitId = null;
+        _setHovered(null);
+        _retargetPointerDetail();
+      }
+      return;
+    }
+    if (event is! PointerHoverEvent) return;
+    final previous = _pointerPosition;
+    _previousPointerPosition = previous;
+    _pointerDevice = event.device;
+    _pointerPosition = event.position;
+    if (_hovered != null &&
+        _transitId == null &&
+        !_preferFocusedDetail &&
+        _detailAnchorX != event.position.dx) {
+      setState(() => _detailAnchorX = event.position.dx);
+    }
+    if (_preferFocusedDetail && event.delta != Offset.zero) {
+      setState(() => _preferFocusedDetail = false);
+      _retargetPointerDetail();
+    }
+    if (_transitId != null &&
+        previous != null &&
+        event.delta.distance >= 1 &&
+        !_headingForDetail(previous, event.position)) {
+      final transit = _transitId!;
+      _transitId = null;
+      final render = _keys[transit]?.currentContext?.findRenderObject();
+      if (render is RenderBox &&
+          render.hasSize &&
+          (render.localToGlobal(Offset.zero) & render.size).contains(
+            event.position,
+          )) {
+        _setHovered(transit);
+      } else {
+        _retargetDetail(_hasFocus ? _focused : null);
+      }
+    }
+    if (previous == null ||
+        _detailLeave?.isActive != true ||
+        _pointerDetail != null) {
+      return;
+    }
+    final delta = _detailDistanceChange(previous, event.position);
+    if (delta == null) return;
+    if (delta < -0.5) {
+      _retargetPointerDetail();
+    } else if (delta > 0.5) {
+      _retargetDetail(_hasFocus ? _focused : null);
+    }
+  }
+
+  double? _detailDistanceChange(Offset from, Offset to) {
+    final render = _detailCardKey.currentContext?.findRenderObject();
+    if (render is! RenderBox || !render.hasSize) return null;
+    final rect = render.localToGlobal(Offset.zero) & render.size;
+    double distance(Offset point) {
+      final x = point.dx.clamp(rect.left, rect.right);
+      final y = point.dy.clamp(rect.top, rect.bottom);
+      return (point - Offset(x, y)).distance;
+    }
+
+    return distance(to) - distance(from);
+  }
+
+  bool _headingForDetail(Offset from, Offset to) {
+    final delta = _detailDistanceChange(from, to);
+    if (delta == null || delta >= -0.5) return false;
+    final target =
+        _detailActionKey.currentContext?.findRenderObject() ??
+        _detailCardKey.currentContext?.findRenderObject();
+    if (target is! RenderBox || !target.hasSize) return false;
+    final center = target.localToGlobal(target.size.center(Offset.zero));
+    final move = to - from;
+    final toward = center - from;
+    return move.dx * toward.dx + move.dy * toward.dy > 0;
+  }
+
+  Offset _pointerOrigin(PointerEvent event) {
+    if (event.delta != Offset.zero) return event.position - event.delta;
+    if (_pointerPosition != null && _pointerPosition != event.position) {
+      return _pointerPosition!;
+    }
+    return _previousPointerPosition ?? event.position;
+  }
+
+  void _transitThrough(TrailId id) {
+    _transitId = id;
+    _detailLeave?.cancel();
+  }
+
+  void _enterStop(TrailId id, PointerEnterEvent event) {
+    if ((_transitId != null ||
+            _detailLeave?.isActive == true ||
+            (_hovered != null && _hovered != id)) &&
+        _headingForDetail(_pointerOrigin(event), event.position)) {
+      _transitThrough(id);
+      return;
+    }
+    _transitId = null;
+    _detailAnchorX = event.position.dx;
+    _setHovered(id);
+  }
+
+  void _retargetDetail(TrailId? target, {bool force = false}) {
+    _detailLeave?.cancel();
+    final changed = _detailId != target;
+    if (target == null) {
+      if (_detailId == null ||
+          _detailMotion.status == AnimationStatus.reverse) {
+        return;
+      }
+      if (_reduceMotion) {
+        _detailMotion
+          ..stop()
+          ..value = 0;
+        setState(() => _detailId = null);
+        return;
+      }
+      _detailMotion.reverse().whenCompleteOrCancel(() {
+        if (!mounted ||
+            _detailTarget != null ||
+            _detailMotion.status != AnimationStatus.dismissed) {
+          return;
+        }
+        setState(() => _detailId = null);
+      });
+      return;
+    }
+
+    if (changed) setState(() => _detailId = target);
+    if (_reduceMotion) {
+      _detailMotion
+        ..stop()
+        ..value = 1;
+      return;
+    }
+    if (_detailMotion.status == AnimationStatus.dismissed ||
+        _detailMotion.status == AnimationStatus.reverse) {
+      _detailMotion.forward();
+    } else if ((changed || force) &&
+        _detailMotion.status == AnimationStatus.completed) {
+      _detailMotion.forward(from: 0.82);
+    }
   }
 
   /// The line through the cursor, or through a branch chosen with ↑/↓.
@@ -220,8 +475,14 @@ class _TrailViewState extends State<TrailView> {
   }
 
   void _focusOn(TrailId id) {
-    setState(() => _focused = id);
+    setState(() {
+      _focused = id;
+      _preferFocusedDetail = true;
+      _transitId = null;
+      _detailAnchorX = null;
+    });
     _reveal(id);
+    _retargetDetail(id);
   }
 
   void _reveal(TrailId id) {
@@ -264,8 +525,15 @@ class _TrailViewState extends State<TrailView> {
       _prefer[parent] = node.id;
       _anchor = _graph.isAncestor(node.id, _graph.cursor) ? null : node.id;
       _focused = node.id;
+      _preferFocusedDetail = true;
+      _transitId = null;
+      _detailAnchorX = null;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(node.id));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _reveal(node.id);
+      _retargetDetail(node.id);
+    });
   }
 
   void _preview(TrailId id, TrailNode? branch) {
@@ -333,9 +601,31 @@ class _TrailViewState extends State<TrailView> {
     final lineHeight = (MediaQuery.textScalerOf(context).scale(12) * 1.4)
         .ceilToDouble();
     final headerHeight = math.max(44.0, lineHeight * 2);
-    final baseline = (headerHeight - lineHeight * 2) / 2 + lineHeight * 1.5;
-    final detailId = _hovered ?? (_hasFocus ? _focused : null);
-    final children = <Widget>[];
+    final markerSize = math.max(
+      18.0,
+      MediaQuery.textScalerOf(context).scale(11) * 1.3,
+    );
+    final rowHeight = math.max(lineHeight, markerSize);
+    final baseline =
+        (headerHeight - lineHeight - rowHeight) / 2 +
+        lineHeight +
+        rowHeight / 2;
+    final ordinalMeasure = TextPainter(
+      text: TextSpan(
+        text: graph.nodes.length.toString().padLeft(2, '0'),
+        style: base.copyWith(fontStyle: FontStyle.italic),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final ordinalGutter = math.max(
+      0.0,
+      ordinalMeasure.width +
+          MediaQuery.textScalerOf(context).scale(4) -
+          markerSize / 2,
+    );
+    final children = <Widget>[SizedBox(width: ordinalGutter)];
     for (final (index, node) in line.indexed) {
       final place = _placeOf(node.id);
       if (index > 0) {
@@ -413,40 +703,21 @@ class _TrailViewState extends State<TrailView> {
             ),
           );
         }
-        if (widget.scrubPreview case final preview?
-            when preview.from != preview.to) {
-          children.add(
-            _Connector(
-              color: scheme.secondary,
-              height: headerHeight,
-              baseline: baseline,
-              dashed: true,
-            ),
-          );
-          children.add(
-            Semantics(
-              key: _previewKey,
-              excludeSemantics: true,
-              label:
-                  'Scrubbing from ${preview.from} to '
-                  '${preview.to}, provisional, not a trail step',
-              child: SizedBox(
-                height: headerHeight,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('', style: base),
-                    Text(
-                      '◇ provisional ${preview.from} → ${preview.to}',
-                      style: base.copyWith(fontStyle: FontStyle.italic),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }
+        final preview = widget.scrubPreview;
+        children.add(
+          _ScrubTrace(
+            key: _previewKey,
+            preview: preview != null && preview.from != preview.to
+                ? preview
+                : null,
+            reduceMotion: _reduceMotion,
+            height: headerHeight,
+            baseline: baseline,
+            markerSize: markerSize,
+            base: base,
+            color: scheme.secondary,
+          ),
+        );
       }
     }
     final preview = widget.scrubPreview;
@@ -465,10 +736,13 @@ class _TrailViewState extends State<TrailView> {
     return Focus(
       focusNode: _focus,
       onKeyEvent: _onKey,
-      onFocusChange: (focused) => setState(() {
-        _hasFocus = focused;
-        if (focused) _focused ??= graph.cursor;
-      }),
+      onFocusChange: (focused) {
+        setState(() {
+          _hasFocus = focused;
+          if (focused) _focused ??= graph.cursor;
+        });
+        _retargetDetail(_detailTarget);
+      },
       child: Semantics(
         container: true,
         label: 'Trail, ${graph.nodes.length} steps',
@@ -483,44 +757,90 @@ class _TrailViewState extends State<TrailView> {
                 controller: _portal,
                 // The detail floats above the line, so showing it never
                 // shifts the layout around the trail.
-                overlayChildBuilder: (_) => detailId == null
-                    ? const SizedBox.shrink()
-                    : CompositedTransformFollower(
-                        link: _link,
-                        targetAnchor: Alignment.topLeft,
-                        followerAnchor: Alignment.bottomLeft,
-                        child: Align(
-                          alignment: Alignment.bottomLeft,
-                          child: SizedBox(
-                            width: constraints.maxWidth.isFinite
-                                ? math.min(
-                                    constraints.maxWidth,
-                                    MediaQuery.textScalerOf(context).scale(12) *
-                                        35,
-                                  )
-                                : 480,
-                            child: DefaultTextStyle(
-                              style: base,
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxHeight: math.max(
-                                    0,
-                                    (_trailTarget.currentContext
-                                                    ?.findRenderObject()
-                                                as RenderBox?)
-                                            ?.localToGlobal(Offset.zero)
-                                            .dy ??
-                                        MediaQuery.sizeOf(context).height,
+                overlayChildBuilder: (_) {
+                  final id = _detailId;
+                  if (id == null) return const SizedBox.shrink();
+                  final width = constraints.maxWidth.isFinite
+                      ? math.min(
+                          constraints.maxWidth,
+                          MediaQuery.textScalerOf(context).scale(12) * 35,
+                        )
+                      : 480.0;
+                  final target =
+                      _trailTarget.currentContext?.findRenderObject()
+                          as RenderBox?;
+                  final stop =
+                      _keys[id]?.currentContext?.findRenderObject()
+                          as RenderBox?;
+                  final targetLeft = target?.localToGlobal(Offset.zero).dx ?? 0;
+                  final anchor =
+                      _detailAnchorX ??
+                      (stop != null && stop.hasSize
+                          ? stop.localToGlobal(Offset.zero).dx +
+                                math.max(
+                                      18.0,
+                                      MediaQuery.textScalerOf(context)
+                                              .scale(11) *
+                                          1.3,
+                                    ) /
+                                    2
+                          : targetLeft);
+                  final viewportWidth = MediaQuery.sizeOf(context).width;
+                  final maxLeft = math.max(0.0, viewportWidth - width);
+                  final left = (anchor - width / 2).clamp(0.0, maxLeft);
+                  return CompositedTransformFollower(
+                    link: _link,
+                    targetAnchor: Alignment.topLeft,
+                    followerAnchor: Alignment.bottomLeft,
+                    offset: Offset(left - targetLeft, 0),
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: SizedBox(
+                        width: width,
+                        child: DefaultTextStyle(
+                          style: base,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: math.max(
+                                0,
+                                (_trailTarget.currentContext?.findRenderObject()
+                                            as RenderBox?)
+                                        ?.localToGlobal(Offset.zero)
+                                        .dy ??
+                                    MediaQuery.sizeOf(context).height,
+                              ),
+                            ),
+                            child: MouseRegion(
+                              key: _detailCardKey,
+                              onEnter: (_) => _setDetailHovered(true),
+                              onExit: (_) => _setDetailHovered(false),
+                              child: ExcludeSemantics(
+                                excluding: _detailId == null,
+                                child: IgnorePointer(
+                                  ignoring: _detailId == null,
+                                  child: FadeTransition(
+                                    opacity: _detailProgress,
+                                    alwaysIncludeSemantics: true,
+                                    child: SlideTransition(
+                                      position: _detailOffset,
+                                      child: SingleChildScrollView(
+                                        child: _detail(
+                                          _detailId!,
+                                          base,
+                                          scheme,
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                child: SingleChildScrollView(
-                                  child: _detail(detailId, base, scheme),
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
+                    ),
+                  );
+                },
                 child: SingleChildScrollView(
                   controller: _scroll,
                   scrollDirection: Axis.horizontal,
@@ -583,9 +903,11 @@ class _TrailViewState extends State<TrailView> {
         ? scheme.onSurface
         : scheme.secondary;
     final key = _keys.putIfAbsent(id, GlobalKey.new);
-    final label = Text(
-      title,
-      maxLines: 1,
+    final label = AnimatedDefaultTextStyle(
+      duration: _reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      curve: Curves.easeOutCubic,
       style: base.copyWith(
         color: draft && widget.state.draft.diagnostics.isNotEmpty
             ? scheme.error
@@ -594,25 +916,56 @@ class _TrailViewState extends State<TrailView> {
         decorationColor: scheme.onSurface,
         fontStyle: ahead ? FontStyle.italic : null,
       ),
+      child: Text(title, maxLines: 1),
     );
-    final number = Text(
-      ordinal ?? '',
-      style: base.copyWith(color: ink, fontStyle: FontStyle.italic),
-    );
+    final numberStyle = base.copyWith(color: ink, fontStyle: FontStyle.italic);
+    final numberMeasure = TextPainter(
+      text: TextSpan(text: ordinal ?? '', style: numberStyle),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final numberText = Text(ordinal ?? '', style: numberStyle);
+    final number = branch == null
+        ? Transform.translate(
+            offset: Offset(
+              markerSize / 2 -
+                  MediaQuery.textScalerOf(context).scale(4) -
+                  numberMeasure.width,
+              math.max(
+                        (MediaQuery.textScalerOf(context).scale(12) * 1.4)
+                            .ceilToDouble(),
+                        markerSize,
+                      ) /
+                      2 -
+                  MediaQuery.textScalerOf(context).scale(14),
+            ),
+            child: numberText,
+          )
+        : numberText;
     final marker = TweenAnimationBuilder<double>(
-      tween: Tween(end: current ? 1 : 0),
+      tween: Tween(end: current || focused || hovered ? 1 : 0),
       duration: _reduceMotion
           ? Duration.zero
-          : const Duration(milliseconds: 160),
+          : const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
       builder: (context, amount, child) => CustomPaint(
         foregroundPainter: _CurrentRing(ink, amount),
         child: child,
       ),
-      child: SizedBox(
-        width: markerSize,
-        height: markerSize,
-        child: Center(
-          child: Text(glyph, style: base.copyWith(color: ink, fontSize: 11)),
+      child: CustomPaint(
+        painter: _TrailMarker(glyph, ink),
+        child: SizedBox(
+          width: markerSize,
+          height: markerSize,
+          child: glyph == '↶' || glyph == '✎'
+              ? Center(
+                  child: Text(
+                    glyph,
+                    style: base.copyWith(color: ink, fontSize: 11),
+                  ),
+                )
+              : null,
         ),
       ),
     );
@@ -621,7 +974,7 @@ class _TrailViewState extends State<TrailView> {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(padding: const EdgeInsets.only(left: 4), child: number),
+              number,
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [marker, const SizedBox(width: 4), label],
@@ -641,9 +994,26 @@ class _TrailViewState extends State<TrailView> {
     return MouseRegion(
       key: key,
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = id),
-      onExit: (_) =>
-          setState(() => _hovered = _hovered == id ? null : _hovered),
+      onEnter: (event) => _enterStop(id, event),
+      onHover: (event) {
+        if (_transitId != id) return;
+        if (event.delta.distance >= 1 &&
+            !_headingForDetail(_pointerOrigin(event), event.position)) {
+          _transitId = null;
+          _setHovered(id);
+        }
+      },
+      onExit: (event) {
+        if (_transitId == id) {
+          _setHovered(_hovered == id ? null : _hovered);
+          return;
+        }
+        if (_hovered == id &&
+            _headingForDetail(_pointerOrigin(event), event.position)) {
+          _transitThrough(id);
+        }
+        _setHovered(_hovered == id ? null : _hovered);
+      },
       child: Listener(
         onPointerDown: (_) {
           _pendingTaps.removeWhere((pendingId, _) => pendingId != id);
@@ -856,6 +1226,7 @@ class _TrailViewState extends State<TrailView> {
             Text(what, style: base),
             if (canReturn)
               TextButton(
+                key: _detailActionKey,
                 onPressed: () => _return(id),
                 style:
                     TextButton.styleFrom(
@@ -876,6 +1247,133 @@ class _TrailViewState extends State<TrailView> {
                 child: const Text('Return here ⏎'),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ScrubTrace extends StatefulWidget {
+  const _ScrubTrace({
+    super.key,
+    required this.preview,
+    required this.reduceMotion,
+    required this.height,
+    required this.baseline,
+    required this.markerSize,
+    required this.base,
+    required this.color,
+  });
+
+  final ({String from, String to})? preview;
+  final bool reduceMotion;
+  final double height;
+  final double baseline;
+  final double markerSize;
+  final TextStyle base;
+  final Color color;
+
+  @override
+  State<_ScrubTrace> createState() => _ScrubTraceState();
+}
+
+class _ScrubTraceState extends State<_ScrubTrace>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion;
+  late final Animation<double> _progress;
+  ({String from, String to})? _shown;
+
+  @override
+  void initState() {
+    super.initState();
+    _shown = widget.preview;
+    _motion = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 180),
+      reverseDuration: const Duration(milliseconds: 120),
+      value: widget.reduceMotion && widget.preview != null ? 1 : 0,
+    );
+    _progress = CurvedAnimation(parent: _motion, curve: Curves.easeOutCubic);
+    if (!widget.reduceMotion && widget.preview != null) _motion.forward();
+  }
+
+  @override
+  void didUpdateWidget(_ScrubTrace old) {
+    super.didUpdateWidget(old);
+    if (widget.preview case final preview?) _shown = preview;
+    final visible = widget.preview != null;
+    if (widget.reduceMotion) {
+      _motion
+        ..stop()
+        ..value = visible ? 1 : 0;
+    } else if (old.preview == null && visible) {
+      _motion.forward();
+    } else if (old.preview != null && !visible) {
+      _motion.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = _shown;
+    if (shown == null) return const SizedBox.shrink();
+    return ExcludeSemantics(
+      excluding: widget.preview == null,
+      child: Semantics(
+        excludeSemantics: true,
+        label:
+            'Scrubbing from ${shown.from} to '
+            '${shown.to}, provisional, not a trail step',
+        child: SizeTransition(
+          axis: Axis.horizontal,
+          axisAlignment: -1,
+          sizeFactor: _progress,
+          child: FadeTransition(
+            opacity: _progress,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _Connector(
+                  color: widget.color,
+                  height: widget.height,
+                  baseline: widget.baseline,
+                  dashed: true,
+                ),
+                SizedBox(
+                  height: widget.height,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('', style: widget.base),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CustomPaint(
+                            painter: _TrailMarker('◇', widget.color),
+                            size: Size.square(widget.markerSize),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'scrubbing ${shown.from} → ${shown.to}',
+                            style: widget.base.copyWith(
+                              fontStyle: FontStyle.italic,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -957,6 +1455,45 @@ class _CurrentRing extends CustomPainter {
   @override
   bool shouldRepaint(_CurrentRing old) =>
       old.color != color || old.amount != amount;
+}
+
+class _TrailMarker extends CustomPainter {
+  const _TrailMarker(this.glyph, this.color);
+
+  final String glyph;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final scale = size.shortestSide / 18;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 0.9 * scale;
+    switch (glyph) {
+      case '○':
+        canvas.drawCircle(
+          center,
+          4.8 * scale,
+          paint..style = PaintingStyle.stroke,
+        );
+      case '●':
+        canvas.drawCircle(center, 3.8 * scale, paint);
+      case '◇':
+        final radius = 4.8 * scale;
+        final diamond = Path()
+          ..moveTo(center.dx, center.dy - radius)
+          ..lineTo(center.dx + radius, center.dy)
+          ..lineTo(center.dx, center.dy + radius)
+          ..lineTo(center.dx - radius, center.dy)
+          ..close();
+        canvas.drawPath(diamond, paint..style = PaintingStyle.stroke);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TrailMarker old) =>
+      old.glyph != glyph || old.color != color;
 }
 
 class _BranchLines extends CustomPainter {

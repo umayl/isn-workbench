@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_core/isn_core.dart';
 import 'package:isn_workbench/canvas/falling_ball.dart';
 import 'package:isn_workbench/canvas/orbit_instrument.dart';
+import 'package:isn_workbench/canvas/orbit_reading_button.dart';
 import 'package:isn_workbench/contracts/workbench.dart' show ScrubPhase;
 import 'package:isn_workbench/main.dart';
 import 'package:isn_workbench/shell/coordinate_display.dart';
@@ -311,9 +312,9 @@ void main() {
     await tester.tap(find.text('seen  no value'));
     await _pumpUntil(
       tester,
-      () => find.text('seen has no value here').evaluate().isNotEmpty,
+      () => find.text('seen · no value · 1.7').evaluate().isNotEmpty,
     );
-    expect(find.text('Coordinate 1.7'), findsOneWidget);
+    expect(find.text('seen · no value · 1.7'), findsOneWidget);
     await _pumpUntil(
       tester,
       () =>

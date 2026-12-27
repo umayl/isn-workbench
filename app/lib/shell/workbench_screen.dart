@@ -6,7 +6,10 @@ import 'package:flutter/services.dart';
 
 import '../canvas/falling_ball.dart';
 import '../canvas/orbit_instrument.dart';
+import '../canvas/orbit_reading_button.dart';
 import '../contracts/workbench.dart';
+import '../history/history.dart';
+import '../history/history_panel.dart';
 import '../orbit_theme.dart';
 import '../preferences/preferences_scope.dart';
 import '../preferences/preferences_store.dart';
@@ -23,6 +26,7 @@ import 'dot_field.dart';
 import 'orbit_glyph.dart';
 import 'source_workspace.dart';
 import 'tool_ports.dart';
+import 'trace_failure.dart';
 import 'workbench_controller.dart';
 import '../views/playback.dart';
 import '../views/registry.dart';
@@ -35,6 +39,23 @@ AxisCoordinate coordinateAt(int step) {
   final text = value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
   return (key: text, display: text, number: value);
 }
+
+const bundledReadingQueries = {
+  'height': 'height({coordinate})',
+  'seen': 'seen({coordinate})',
+};
+
+HistoryQuery historyQueryForReading(
+  String stream,
+  TrailContext shown, {
+  String? siteReadingQuery,
+}) => HistoryQuery(
+  stream: stream,
+  cursor: shown.coordinate,
+  view: shown.view,
+  expression: siteReadingQuery ?? bundledReadingQueries[stream],
+  requireStream: siteReadingQuery == null,
+);
 
 class WorkbenchScreen extends StatefulWidget {
   const WorkbenchScreen({
@@ -64,6 +85,11 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   static final _traceCoordinates = List<AxisCoordinate>.unmodifiable([
     for (var step = 0; step <= _lastStep; step += 5) coordinateAt(step),
   ]);
+  static final _floorExtensionCoordinates = List<AxisCoordinate>.unmodifiable([
+    for (var step = -50; step <= 0; step += 5) coordinateAt(step),
+    for (var step = _lastStep; step <= _lastStep + 50; step += 5)
+      coordinateAt(step),
+  ]);
   static const InstrumentTrace _emptyTrace = (
     paths: [],
     gaps: <int>{},
@@ -71,7 +97,8 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     scopes: [],
   );
 
-  final _slider = FocusNode(debugLabel: 'Scrubber');
+  final _canvasFocus = FocusNode(debugLabel: 'Canvas');
+  final _readingFocus = FocusNode(debugLabel: 'Current reading');
   final _editor = FocusNode(debugLabel: 'Source');
   final _studyControl = FocusNode(debugLabel: 'Study menu');
   final _viewAnchor = GlobalKey();
@@ -83,13 +110,17 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   PlaybackController? _player;
   double _rate = 1;
   Future<IsnStudyEngine>? _thumbEngine;
+  Future<HistoryReplay>? _historyReplay;
+  bool _historyOpen = false;
   int _thumbTicket = 0;
   late final _thumbnails = ThumbnailReader(_readThumbnail);
   bool _dragging = false;
+  ({String from, String to})? _trailScrubPreview;
   int _announced = 225;
   int _traceTicket = 0;
   (RevisionId, String)? _traceKey;
   InstrumentTrace _traceResult = _emptyTrace;
+  List<List<SceneMark?>> _floorExtensions = const [];
   String? _problem;
   bool _opening = true;
 
@@ -128,12 +159,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         widget.module,
         readingQuery: site?.readingQuery ?? 'height',
         alsoRead: site == null ? const ['seen'] : const [],
-        queries: site == null
-            ? const {
-                'height': 'height({coordinate})',
-                'seen': 'seen({coordinate})',
-              }
-            : const {},
+        queries: site == null ? bundledReadingQueries : const {},
       );
       if (!mounted) {
         await pending.close();
@@ -204,6 +230,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       if (_traceKey != key) {
         _traceKey = key;
         _traceResult = _emptyTrace;
+        _floorExtensions = const [];
         unawaited(_trace(context));
       }
     }
@@ -245,14 +272,34 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
         guideReading: 'seen',
         scopeReading: _siteStudy?.readingQuery ?? 'height',
       );
+      var extensions = <List<SceneMark?>>[];
+      if (view.id == 'orbit' && mounted && ticket == _traceTicket) {
+        try {
+          final extension = await _engine!.trace(context, [
+            queries.first,
+          ], _floorExtensionCoordinates);
+          if (extension.paths.length == 1 &&
+              extension.paths.single.length ==
+                  _floorExtensionCoordinates.length) {
+            final floor = extension.paths.single;
+            final midpoint = floor.length ~/ 2;
+            extensions = [floor.sublist(0, midpoint), floor.sublist(midpoint)];
+          }
+        } on Object catch (error) {
+          debugPrint('Could not draw the extended floor: $error');
+        }
+      }
       if (mounted && ticket == _traceTicket) {
-        setState(() => _traceResult = result);
+        setState(() {
+          _traceResult = result;
+          _floorExtensions = extensions;
+        });
       }
     } on Object catch (error) {
       if (mounted && ticket == _traceTicket) {
         setState(() {
           _traceResult = _emptyTrace;
-          _problem = 'Could not draw the view trace. $error';
+          _problem = traceFailureMessage(error);
         });
       }
     }
@@ -276,52 +323,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     }
   }
 
-  void _stop() => _player?.hold();
-
-  bool _bounded(String source) => _siteStudy == null && knownStudyRange(source);
-
-  bool get _playing => _player?.playing ?? false;
-
-  /// The falling ball's authored extent, 0? to 3? in seconds.
-  AxisExtent _extent(ModelRevision model) {
-    final start = model.source.indexOf('[0? ? 1?]');
-    final end = model.source.indexOf('[3?]') + '[3?]'.length;
-    return (
-      start: coordinateAt(0),
-      end: coordinateAt(_lastStep),
-      startClosed: true,
-      endClosed: true,
-      units: 's',
-      evidence: (
-        document: '${model.study}:${model.id}',
-        start: start,
-        end: end,
-      ),
-    );
-  }
-
-  PlaybackController? _playerFor(WorkbenchState? state) {
-    if (state == null || !_bounded(state.displayed.model.source)) return null;
-    return _player ??=
-        PlaybackController(
-          vsync: this,
-          extent: _extent(state.displayed.model),
-          at: state.selected,
-          rate: _rate,
-          onScrub: (action) => unawaited(_send(action)),
-        )..addListener(() {
-          if (mounted) setState(() {});
-        });
-  }
-
-  void _playback() {
-    final player = _playerFor(_state);
-    if (player == null) return;
-    if (_reduceMotion) {
-      player.step(1 / 100);
-    } else {
-      player.toggle();
-    }
   void _scrubGesture(double coordinate, ScrubPhase phase) {
     if (phase == ScrubPhase.start) {
       _stop();
@@ -377,6 +378,52 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     _scrub(next, ScrubPhase.keyboard);
   }
 
+  void _stop() => _player?.hold();
+
+  bool _bounded(String source) => _siteStudy == null && knownStudyRange(source);
+
+  bool get _playing => _player?.playing ?? false;
+
+  /// The falling ball's authored extent, 0? to 3? in seconds.
+  AxisExtent _extent(ModelRevision model) {
+    final start = model.source.indexOf('[0? ? 1?]');
+    final end = model.source.indexOf('[3?]') + '[3?]'.length;
+    return (
+      start: coordinateAt(0),
+      end: coordinateAt(_lastStep),
+      startClosed: true,
+      endClosed: true,
+      units: 's',
+      evidence: (
+        document: '${model.study}:${model.id}',
+        start: start,
+        end: end,
+      ),
+    );
+  }
+
+  PlaybackController? _playerFor(WorkbenchState? state) {
+    if (state == null || !_bounded(state.displayed.model.source)) return null;
+    return _player ??=
+        PlaybackController(
+          vsync: this,
+          extent: _extent(state.displayed.model),
+          at: state.selected,
+          rate: _rate,
+          onScrub: (action) => unawaited(_send(action)),
+        )..addListener(() {
+          if (mounted) setState(() {});
+        });
+  }
+
+  void _playback() {
+    final player = _playerFor(_state);
+    if (player == null) return;
+    if (_reduceMotion) {
+      player.step(1 / 100);
+    } else {
+      player.toggle();
+    }
   }
 
   Future<ReadFrame> _readThumbnail(TrailContext context) async {
@@ -388,15 +435,87 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     return engine.read((ticket: ++_thumbTicket, context: context));
   }
 
+  Future<void> _readAcrossEdits(String stream, ReadFrame frame) async {
+    final state = _state;
+    if (!mounted || state == null || _historyOpen) return;
+    _historyOpen = true;
+    setState(_stop);
+    final site = _siteStudy;
+    final query = historyQueryForReading(
+      stream,
+      frame.request.context,
+      siteReadingQuery: site?.readingQuery,
+    );
+    final opening = _historyReplay ??= HistoryReplay.open(
+      module: widget.module,
+    );
+    try {
+      final HistoryReplay replay;
+      try {
+        replay = await opening;
+      } on Object catch (error) {
+        if (identical(_historyReplay, opening)) _historyReplay = null;
+        if (mounted) {
+          setState(() => _problem = 'Could not read across edits. $error');
+        }
+        return;
+      }
+      if (!mounted) return;
+      await showReadAcrossEdits(
+        context,
+        replay: replay,
+        trail: state.trail,
+        query: query,
+        reduceMotion: _reduceMotion,
+        onAction: (action) => unawaited(_returnFromHistory(action)),
+      );
+    } finally {
+      _historyOpen = false;
+    }
+  }
+
+  Future<void> _returnFromHistory(WorkbenchAction action) async {
+    final state = _state;
+    if (state == null) return;
+    if (action is ReturnToTrail &&
+        state.draft.source != state.displayed.model.source) {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Discard the current draft?'),
+          content: const Text(
+            'Returning to this step replaces the draft. It is not on the trail.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Discard draft and return'),
+            ),
+          ],
+        ),
+      );
+      if (discard != true || !mounted) return;
+    }
+    await _send(action);
+  }
+
   @override
   void dispose() {
     ++_traceTicket;
     _player?.dispose();
     unawaited(_thumbEngine?.then((engine) => engine.close()));
+    unawaited(
+      _historyReplay?.then((replay) => replay.close(), onError: (_) {}),
+    );
     unawaited(_subscription?.cancel());
     unawaited(_controller?.close());
     unawaited(_engine?.close());
-    _slider.dispose();
+    _canvasFocus.dispose();
+    _readingFocus.dispose();
     _editor.dispose();
     _studyControl.dispose();
     super.dispose();
@@ -437,6 +556,18 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                       final side =
                           box.maxWidth >= 980 &&
                           MediaQuery.textScalerOf(context).scale(15) <= 20;
+                      final inlineView =
+                          state != null &&
+                          !side &&
+                          box.maxWidth > box.maxHeight &&
+                          MediaQuery.textScalerOf(context).scale(15) <= 20 &&
+                          _bounded(state.displayed.model.source) &&
+                          (_controller?.previewFrame ?? state.frame)
+                                  ?.request
+                                  .context
+                                  .view
+                                  .id ==
+                              'orbit';
                       final scale = math
                           .min(box.maxWidth / 1600, box.maxHeight / 1000)
                           .clamp(0.65, 1.5);
@@ -473,7 +604,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                           children: [
                             Padding(
                               padding: EdgeInsets.only(left: contentInset),
-                              child: _chrome(!side),
+                              child: _chrome(!side, inlineView ? state : null),
                             ),
                             if (_problem case final problem?)
                               Semantics(
@@ -504,6 +635,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                                             side ? scale : null,
                                             leftInset: contentInset,
                                             rightInset: canvasRightInset,
+                                            inlineView: inlineView,
                                           ),
                                         ),
                                         if (side) ...[
@@ -517,6 +649,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                                               child: _source(
                                                 state,
                                                 typographyScale: scale,
+                                                unwrapped: true,
                                               ),
                                             ),
                                           ),
@@ -565,7 +698,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     );
   }
 
-  Widget _chrome(bool compact) {
+  Widget _chrome(bool compact, WorkbenchState? inlineView) {
     final study = MenuAnchor(
       childFocusNode: _studyControl,
       menuChildren: [
@@ -579,6 +712,11 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       ],
       builder: (context, menu, child) => TextButton(
         focusNode: _studyControl,
+        style: inlineView == null
+            ? null
+            : TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+              ),
         onPressed: menu.isOpen ? menu.close : menu.open,
         child: Semantics(
           label: 'Study: ${_siteStudy?.title ?? 'Falling ball'}',
@@ -592,8 +730,38 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     );
     final settings = TextButton(
       onPressed: _settings,
+      style: inlineView == null
+          ? null
+          : TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+            ),
       child: const Text('Settings'),
     );
+    if (inlineView != null) {
+      return LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minWidth: box.maxWidth),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                study,
+                TextButton(
+                  key: _viewAnchor,
+                  onPressed: () => _viewMenu(context, null),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                  ),
+                  child: _viewButtonLabel(inlineView.displayed.view.label),
+                ),
+                settings,
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return compact
         ? Wrap(
             alignment: WrapAlignment.spaceBetween,
@@ -631,11 +799,13 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     WorkbenchState state, {
     FocusNode? focusNode,
     double typographyScale = 1,
+    bool unwrapped = false,
   }) => SourceWorkspace(
     state: state,
     palette: _palette,
     focusNode: focusNode ?? _editor,
     typographyScale: typographyScale,
+    unwrapped: unwrapped,
     onEdit: (source) => unawaited(_send(EditSource(source))),
     onUndo: () => _command(_StudyCommand.undo),
   );
@@ -688,6 +858,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     double? stageScale, {
     required double leftInset,
     required double rightInset,
+    required bool inlineView,
   }) => LayoutBuilder(
     builder: (context, box) {
       final shown =
@@ -720,6 +891,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           bounded &&
           (_controller?.previewFrame ?? state.frame)?.request.context.view.id ==
               'orbit';
+      final besideCoordinate = inlineView;
       final displayUnit = _siteStudy == null ? ' seconds' : '';
       final diagnostic = state.frame?.diagnostics
           .where((entry) => entry.severity == DiagnosticSeverity.error)
@@ -764,36 +936,37 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: EdgeInsets.only(
-              top: body,
-              left: leftInset,
-              right: rightInset,
+          if (!besideCoordinate)
+            Padding(
+              padding: EdgeInsets.only(
+                top: body,
+                left: leftInset,
+                right: rightInset,
+              ),
+              child: compact
+                  ? Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        axisLabel,
+                        TextButton(
+                          key: _viewAnchor,
+                          onPressed: () => _viewMenu(context, null),
+                          child: _viewButtonLabel(state.displayed.view.label),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Expanded(child: axisLabel),
+                        TextButton(
+                          key: _viewAnchor,
+                          onPressed: () => _viewMenu(context, null),
+                          child: _viewButtonLabel(state.displayed.view.label),
+                        ),
+                      ],
+                    ),
             ),
-            child: compact
-                ? Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      axisLabel,
-                      TextButton(
-                        key: _viewAnchor,
-                        onPressed: () => _viewMenu(context, null),
-                        child: _viewButtonLabel(state.displayed.view.label),
-                      ),
-                    ],
-                  )
-                : Row(
-                    children: [
-                      Expanded(child: axisLabel),
-                      TextButton(
-                        key: _viewAnchor,
-                        onPressed: () => _viewMenu(context, null),
-                        child: _viewButtonLabel(state.displayed.view.label),
-                      ),
-                    ],
-                  ),
-          ),
-          if (!overlayCoordinate)
+          if (!overlayCoordinate && !besideCoordinate)
             Padding(
               padding: EdgeInsets.only(left: leftInset, right: rightInset),
               child: coordinate,
@@ -998,28 +1171,24 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           style: TextStyle(color: _palette.secondary),
         ),
     ];
-    return compact
-        ? Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(children: controls),
-              _scrubber(step),
-            ],
-          )
-        : Row(
-            children: [
-              ...controls,
-              Expanded(child: _scrubber(step)),
-            ],
-          );
+    return compact ? Wrap(children: controls) : Row(children: controls);
   }
 
-  Widget _canvas(WorkbenchState state, bool bounded) => ColoredBox(
+  void _inspectReading() => unawaited(
+    _send(InspectReading('Inspected ${_siteStudy?.readingQuery ?? 'height'}')),
+  );
+
+  Widget _canvas(
+    WorkbenchState state,
+    bool bounded, {
+    bool showReading = true,
+  }) => ColoredBox(
     color: _palette.ground,
     child: OrbitInstrument(
       palette: _palette,
       frame: _controller?.previewFrame ?? state.frame,
       paths: _traceResult.paths,
+      floorExtensions: _floorExtensions,
       gaps: _traceResult.gaps,
       hiddenGuide: _traceResult.hiddenGuide,
       traceCoordinates: _traceCoordinates,
@@ -1030,70 +1199,31 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           ? _traceResult.scopes
           : const [],
       staleMarks: state.staleMarks,
-      onInspect: () => unawaited(
-        _send(
-          InspectReading('Inspected ${_siteStudy?.readingQuery ?? 'height'}'),
-        ),
-      ),
+      onInspect: _inspectReading,
+      onInspectGuide: (stream) =>
+          unawaited(_send(InspectReading('Inspected $stream gap'))),
+      onOpenSource: _showSource,
+      onReadAcrossEdits: (stream, frame) =>
+          unawaited(_readAcrossEdits(stream, frame)),
+      readingFocusNode: _readingFocus,
+      showReading: showReading,
+      focusNode: _canvasFocus,
+      coordinateLabel: '${coordinateAt(_announced).display} s',
+      increasedCoordinateLabel:
+          '${coordinateAt((_announced + 1).clamp(0, _lastStep)).display} s',
+      decreasedCoordinateLabel:
+          '${coordinateAt((_announced - 1).clamp(0, _lastStep)).display} s',
+      onAdjust: bounded ? _adjustCoordinate : null,
       onViews: _viewMenu,
       onPlayback: _playback,
-      onScrub: (fraction) {
-        if (bounded) {
-          _scrub((fraction * _lastStep).round(), ScrubPhase.keyboard);
-        }
-      },
-    ),
-  );
-
-  Widget _scrubber(int step) => CallbackShortcuts(
-    bindings: {
-      for (final key in [
-        LogicalKeyboardKey.arrowRight,
-        LogicalKeyboardKey.arrowUp,
-      ])
-        SingleActivator(key): () => _scrub(step + 1, ScrubPhase.keyboard),
-      for (final key in [
-        LogicalKeyboardKey.arrowLeft,
-        LogicalKeyboardKey.arrowDown,
-      ])
-        SingleActivator(key): () => _scrub(step - 1, ScrubPhase.keyboard),
-      const SingleActivator(LogicalKeyboardKey.pageUp): () =>
-          _scrub(step + 30, ScrubPhase.keyboard),
-      const SingleActivator(LogicalKeyboardKey.pageDown): () =>
-          _scrub(step - 30, ScrubPhase.keyboard),
-      const SingleActivator(LogicalKeyboardKey.home): () =>
-          _scrub(0, ScrubPhase.keyboard),
-      const SingleActivator(LogicalKeyboardKey.end): () =>
-          _scrub(_lastStep, ScrubPhase.keyboard),
-    },
-    child: Slider(
-      label: 'Scrub t, in seconds',
-      focusNode: _slider,
-      max: _lastStep.toDouble(),
-      divisions: _lastStep,
-      value: step.toDouble(),
-      semanticFormatterCallback: (_) => '${coordinateAt(_announced).display} s',
-      onChangeStart: (_) {
-        _slider.requestFocus();
-        _dragging = true;
-        setState(_stop);
-      },
-      onChangeEnd: (_) {
-        _dragging = false;
-        setState(
-          () => _announced = _stepOf(_state?.frame?.request.context.coordinate),
-        );
-      },
-      onChanged: (value) => _scrub(
-        value.round(),
-        _dragging ? ScrubPhase.move : ScrubPhase.keyboard,
-      ),
+      onScrub: bounded ? _scrubGesture : null,
     ),
   );
 
   Widget _trail(WorkbenchState state) => TrailView(
     state: state,
     reduceMotion: _reduceMotion,
+    scrubPreview: _trailScrubPreview,
     onAction: (action) {
       if (action is ReturnToTrail) setState(_stop);
       unawaited(_send(action));
@@ -1199,7 +1329,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     final nodes = [
       _studyControl,
       if (_editor.context != null) _editor,
-      _slider,
+      _canvasFocus,
     ];
     final index = nodes.indexWhere((node) => node.hasFocus);
     nodes[(index + (reverse ? -1 : 1)) % nodes.length].requestFocus();

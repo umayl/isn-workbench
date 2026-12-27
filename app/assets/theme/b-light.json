@@ -5,7 +5,7 @@
   "global": {
     "name": "B · Editorial orbit · Light",
     "surface": {
-      "ground": "#F1F2F4",
+      "ground": "#EDECE5",
       "raised": "#FBFBFC",
       "sunk": "#E5E7EB"
     },

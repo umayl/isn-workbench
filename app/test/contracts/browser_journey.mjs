@@ -16,6 +16,7 @@ const siteOnly = process.argv.includes('--site');
 const sitePositionOnly = process.argv.includes('--site-position');
 const viewportOnly = process.argv.includes('--viewports');
 const compactGapOnly = process.argv.includes('--compact-gap');
+const compactReadingOnly = process.argv.includes('--compact-reading');
 const settingsOnly = process.argv.includes('--settings');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const inputActions = [];
@@ -464,13 +465,64 @@ async function exerciseCompactGap() {
   await waitFor('\\bCoordinate 1\\.7 seconds\\b');
   await waitFor('^Inspect seen gap at 1\\.7$');
   await click('^Inspect seen gap at 1\\.7$');
-  await waitFor('seen has no value here');
   await waitFor('seen has no value at coordinate 1\\.7');
   await waitFor('^Step 2, Observation: Inspected seen');
+  await sleep(3000);
   await capture('compact-gap-453x292');
   await key('Escape', 'Escape', 27);
-  assert.equal(await evalPage(semanticRect, 'seen has no value here'), null);
+  await sleep(300);
+  assert.equal(await evalPage(semanticRect, 'seen has no value at coordinate 1\\.7'), null);
   console.log('Compact real gap inspected at 1.7, recorded in trail and closed by Escape.');
+}
+
+async function exerciseCompactReading() {
+  const fraction = '3004041937984268273/9223372036854775808';
+  const midpoint = `midpoint(f, y, aₜ, h, x) {
+  [aₜ ⇒ aₜ + hₜ] : y + (x - a)*f(a + h/2ₜ, y + h*f(aₜ, y)/2),
+  [aₜ + hₜ ⇒] : midpoint(f, y + h*f(a + h/2ₜ, y + h*f(aₜ, y)/2), (a + h)ₜ, h, x),
+}
+decay(t, y) {
+  [⇒] : -y/2,
+}
+height(position) {
+  [⇒] : midpoint(decay, 1, 0ₜ, 1/4, position),
+}
+seen(position) {
+  [⇒] : height(position),
+}`;
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
+  });
+  await tab.send('Page.navigate', {url: app});
+  await waitFor('height 0\\.30625');
+  await edit(midpoint);
+  const reading = `height, approximately 0\\.32569888, exact value ${fraction}`;
+  await waitFor(reading);
+  await evalPage(() => localStorage.setItem('isn.workbench.preferences', JSON.stringify({
+    format: 'isn-workbench-preferences', version: 1, theme: {builtIn: 'dark'},
+    values: {'interface.textScale': 2},
+  })));
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 453, height: 292, deviceScaleFactor: 1, mobile: false,
+  });
+  await tab.send('Page.reload');
+  await waitFor('\\bCoordinate 2\\.25 seconds\\b');
+  await capture('compact-200-percent');
+  for (let i = 0; i < 5; i++) {
+    const visible = await evalPage(semanticRect, reading);
+    if (visible && visible.y >= 0 && visible.y <= 292) break;
+    await tab.send('Input.dispatchMouseEvent', {
+      type: 'mouseWheel', x: 16, y: 200, deltaX: 0, deltaY: 100,
+    });
+    await sleep(250);
+  }
+  await waitFor(reading);
+  await click(reading);
+  await waitFor(`Exact value: ${fraction}`);
+  await capture('compact-exact-reading-200-percent');
+  await waitFor('^Copy value$');
+  await key('Escape', 'Escape', 27);
+  console.log('Compact 200% midpoint reading exposes its full exact value.');
 }
 
 async function exerciseSettingsShortcut() {
@@ -538,6 +590,7 @@ try {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   });
   if (compactGapOnly) await exerciseCompactGap();
+  else if (compactReadingOnly) await exerciseCompactReading();
   else if (settingsOnly) await exerciseSettingsShortcut();
   else if (siteOnly || sitePositionOnly) await exerciseSite(sitePositionOnly);
   else if (viewportOnly) await exerciseViewports();

@@ -1,18 +1,22 @@
 # ISN workbench
 
 The browser opens the bundled **Falling ball** study. Scrub `t` from 0 to 3
-seconds by dragging or tapping the slider, or tab to it and use:
+seconds by dragging or tapping its rendered floor track, or focus the canvas
+and use:
 
 - Arrow keys: 0.01 second.
 - Page Up / Page Down: 0.3 second, one tenth of this study's extent.
 - Home / End: the first or last coordinate.
 
+The canvas exposes the coordinate as an adjustable screen-reader control.
 The workbench defaults to its built-in dark theme. The instrument
 fits the viewport without scrolling the page. On narrow screens the
 notation opens from **Falling ball → ISN source** (or the current study name).
 The editor numbers logical source lines; wrapped continuations are unnumbered.
 Only overflowing regions scroll; wheel scrolling has no added animation
 when the operating system requests reduced motion.
+At short heights with enlarged text, the workbench scrolls internally to keep
+the canvas, reading and trail reachable.
 The coordinate follows the current reading; its size can be changed in
 Settings.
 
@@ -32,6 +36,12 @@ Site-generated Lanes and Orbit looks use the snapshot's complete reading query,
 including any fixed inputs or anchor, rather than guessing its arguments.
 History replay takes the selected stream's explicit query and retains it
 separately from the read coordinate.
+
+On the current reading, right-click, long-press, or focus it and press
+Shift+F10 (or the context-menu key), then choose **Read across edits**.
+The panel reads the current branch at the displayed coordinate using a
+separate engine. Returning while a draft is not on the trail asks before
+discarding it.
 
 ## Run in Chrome
 
@@ -99,11 +109,12 @@ With a web build served on port 8483 and a test Chrome instance listening
 for debugging on port 9340, run `node test\contracts\browser_journey.mjs`
 to exercise the live editor, Undo, trail return, branching, and view switch.
 Add `--site` to check the pinned site example and both return paths, or
-`--viewports` to check that the scrubber fits without page scrolling at
-four viewport sizes. Use `--settings` to check the Settings shortcut,
+`--viewports` to check the coordinate control and page scrolling at four
+viewport sizes. Use `--settings` to check the Settings shortcut,
 button and touch controls, including narrow-screen scrolling. For a staged
 build, set `WORKBENCH_URL` to its
 server URL and `WORKBENCH_BUILD` to its output folder.
+Use `--compact-gap` to inspect and close a real gap at 453×292.
 
 ## Export built-in tokens for the site
 
@@ -137,7 +148,8 @@ on the canvas, and the editor links to its errors.
 
 The trail keeps model edits and observations across reloads in this
 browser. Undo appends a reversing edit; trail return restores a node
-without erasing later choices. Opening a pinned site example starts a
-fresh trail. The full trail view, editor, repository intake, solvers,
-and Settings are not yet connected. See [the contract](WORKBENCH-CONTRACT.md)
+without erasing later choices. A tap previews a step; double-tap or Enter
+returns to it. Arrow keys move through steps, and up/down switch branches.
+A scrub preview is provisional, not a trail step. Opening a pinned site
+example starts a fresh trail. See [the contract](WORKBENCH-CONTRACT.md)
 for the site handoff, ownership, and acceptance journey.

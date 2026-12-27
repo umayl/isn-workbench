@@ -169,6 +169,11 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
             frame?.request.context.coordinate.number,
             camera,
           );
+          final gapSlipTop = guide == null
+              ? 0.0
+              : (guide.dy + (desktopOrbit ? 100 : 42))
+                    .clamp(8.0, math.max(8.0, size.height - 160))
+                    .toDouble();
           Offset? cursorEnd;
           Offset? cursorStart;
           if (selected != null && floor != null && guide != null) {
@@ -365,11 +370,16 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                             ? TextButton(
                                 focusNode: _gapButtonFocus,
                                 onPressed: _openGap,
-                                style: TextButton.styleFrom(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: const Size(44, 44),
-                                  alignment: Alignment.topLeft,
-                                ),
+                                style: unboxedActionStyle(widget.palette)
+                                    .copyWith(
+                                      padding: const WidgetStatePropertyAll(
+                                        EdgeInsets.zero,
+                                      ),
+                                      minimumSize: const WidgetStatePropertyAll(
+                                        Size(44, 44),
+                                      ),
+                                      alignment: Alignment.topLeft,
+                                    ),
                                 child: Semantics(
                                   label:
                                       'Inspect ${widget.guideReading} gap at '
@@ -397,6 +407,24 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                               ),
                       ),
                   if (_gapOpen &&
+                      desktopOrbit &&
+                      guide != null &&
+                      widget.guideReading != null &&
+                      frame?.readings[widget.guideReading]?.kind ==
+                          ReadingKind.gap &&
+                      guide.dx >= 0 &&
+                      guide.dx < size.width &&
+                      gapSlipTop > guide.dy + 24)
+                    Positioned(
+                      left: guide.dx,
+                      top: guide.dy + 24,
+                      width: 1,
+                      height: gapSlipTop - guide.dy - 24,
+                      child: IgnorePointer(
+                        child: ColoredBox(color: widget.palette.gap),
+                      ),
+                    ),
+                  if (_gapOpen &&
                       guide != null &&
                       widget.guideReading != null &&
                       frame?.readings[widget.guideReading]?.kind ==
@@ -408,10 +436,7 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                         8.0,
                         math.max(8.0, size.width - 368),
                       ),
-                      top: (guide.dy + 42).clamp(
-                        8.0,
-                        math.max(8.0, size.height - 160),
-                      ),
+                      top: gapSlipTop,
                       width: math.min(360, size.width - 16),
                       child: ConstrainedBox(
                         constraints: BoxConstraints(

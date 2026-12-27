@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/canvas/falling_ball.dart';
+import 'package:isn_workbench/canvas/gap_slip.dart';
 import 'package:isn_workbench/canvas/orbit_instrument.dart';
 import 'package:isn_workbench/canvas/orbit_reading_button.dart';
 import 'package:isn_workbench/canvas/scope_arc.dart';
@@ -428,6 +429,13 @@ mask() { [⇒] : signal(), }
     final noteBounds = tester.getRect(find.byType(TextButton).first);
     expect(noteBounds.left, lessThan(800));
     expect(noteBounds.right, lessThanOrEqualTo(1000));
+    final gapBounds = tester.getRect(find.text('mask  no value'));
+    await tester.tap(find.text('mask  no value'));
+    await tester.pump();
+    expect(
+      tester.getRect(find.byType(GapSlip)).top,
+      greaterThan(gapBounds.bottom),
+    );
     semantics.dispose();
     expect(tester.takeException(), isNull);
   });

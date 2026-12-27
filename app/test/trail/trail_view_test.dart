@@ -55,6 +55,229 @@ Future<void> _key(WidgetTester tester, LogicalKeyboardKey key) async {
 }
 
 void main() {
+  testWidgets('a single real stop has no boxed button or invented steps', (
+    tester,
+  ) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.pumpWidget(_Host(session, []));
+    await tester.pump();
+    final current = find.bySemanticsLabel(
+      'Step 1, Start: Opened study, current step',
+    );
+    expect(current, findsOneWidget);
+    expect(
+      find.descendant(of: current, matching: find.byType(DecoratedBox)),
+      findsNothing,
+    );
+    expect(find.bySemanticsLabel(RegExp(r'^Step 2,')), findsNothing);
+    expect(session.state.trail.nodes, hasLength(1));
+  });
+
+  testWidgets('a scrub preview is provisional and disappears without a step', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    final actions = <WorkbenchAction>[];
+    Widget show(({String from, String to})? preview) => MaterialApp(
+      home: Scaffold(
+        body: TrailView(
+          state: session.state,
+          onAction: actions.add,
+          scrubPreview: preview,
+        ),
+      ),
+    );
+    await tester.pumpWidget(show((from: '2.25', to: '1.7')));
+    await tester.pump();
+    expect(
+      find.bySemanticsLabel(
+        'Scrubbing from 2.25 to 1.7, provisional, not a trail step',
+      ),
+      findsOneWidget,
+    );
+    expect(session.state.trail.nodes, hasLength(1));
+    expect(actions, isEmpty);
+    await tester.pumpWidget(show(null));
+    await tester.pump();
+    expect(find.textContaining('provisional 2.25'), findsNothing);
+    expect(session.state.trail.nodes, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    semantics.dispose();
+  });
+
+  testWidgets('a provisional scrub is revealed on a long trail', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => session.dispatch(InspectReading('Inspected height $i')),
+      );
+    }
+    Widget show(({String from, String to})? preview) => MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.bottomCenter,
+          child: TrailView(
+            state: session.state,
+            onAction: (_) {},
+            reduceMotion: true,
+            scrubPreview: preview,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(show(null));
+    await tester.pumpWidget(show((from: '2.25', to: '1.7')));
+    await tester.pumpAndSettle();
+    final provisional = find.textContaining('provisional 2.25');
+    final bounds = tester.getRect(provisional);
+    expect(bounds.right, lessThanOrEqualTo(390));
+    expect(bounds.left, greaterThanOrEqualTo(0));
+    expect(session.state.trail.nodes, hasLength(11));
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('trail remains reachable at 200% text in ${brightness.name}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final session = (await tester.runAsync(_open))!;
+      addTearDown(() => tester.runAsync(session.close));
+      await tester.runAsync(
+        () => session.dispatch(EditSource(heightModel(12))),
+      );
+      final actions = <WorkbenchAction>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(brightness: brightness),
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2)),
+              child: Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: TrailView(state: session.state, onAction: actions.add),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final earlier = find.bySemanticsLabel(
+        'Step 1, Start: Opened study, earlier step',
+      );
+      expect(tester.getSize(earlier).height, greaterThanOrEqualTo(44));
+      await tester.ensureVisible(earlier);
+      await tester.pumpAndSettle();
+      await tester.tap(earlier);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.textContaining('Return here:'), findsOneWidget);
+      expect(actions, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a real alternate branch can be previewed by touch', (
+    tester,
+  ) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    await tester.runAsync(() => session.dispatch(const ReturnToTrail('1')));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(14))));
+    final actions = <WorkbenchAction>[];
+    await tester.pumpWidget(_Host(session, actions));
+    await tester.pumpAndSettle();
+    final alternative = find.bySemanticsLabel(
+      'Step 2, Model edit: Edited source, on another branch',
+    );
+    expect(alternative, findsOneWidget);
+    await tester.tap(alternative);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.textContaining('Return here:'), findsOneWidget);
+    expect(actions, isEmpty);
+    expect(session.state.trail.nodes, hasLength(3));
+    expect(session.state.trail.cursor, '3');
+    await tester.tap(alternative);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(alternative);
+    await tester.pump();
+    expect((actions.single as ReturnToTrail).node, '2');
+    await tester.pump(const Duration(milliseconds: 400));
+  });
+
+  testWidgets('every actual sibling remains reachable on a wide fork', (
+    tester,
+  ) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    for (final height in [12, 14, 16, 18]) {
+      await tester.runAsync(
+        () => session.dispatch(EditSource(heightModel(height))),
+      );
+      if (height != 18) {
+        await tester.runAsync(() => session.dispatch(const ReturnToTrail('1')));
+      }
+    }
+    final actions = <WorkbenchAction>[];
+    await tester.pumpWidget(_Host(session, actions, reduceMotion: true));
+    await tester.pump();
+    for (final ordinal in [2, 3, 4]) {
+      expect(
+        find.bySemanticsLabel(
+          'Step $ordinal, Model edit: Edited source, on another branch',
+        ),
+        findsOneWidget,
+      );
+    }
+    final last = find.bySemanticsLabel(
+      'Step 4, Model edit: Edited source, on another branch',
+    );
+    await tester.ensureVisible(last);
+    await tester.pump();
+    await tester.tap(last);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(actions, isEmpty);
+    expect(session.state.trail.nodes, hasLength(5));
+    expect(session.state.trail.cursor, '5');
+    expect(find.textContaining('Return here:'), findsOneWidget);
+  });
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'branch reveal ${reduced ? 'respects reduced motion' : 'animates'}',
+      (tester) async {
+        final session = (await tester.runAsync(_open))!;
+        addTearDown(() => tester.runAsync(session.close));
+        await tester.runAsync(
+          () => session.dispatch(EditSource(heightModel(12))),
+        );
+        await tester.runAsync(() => session.dispatch(const ReturnToTrail('1')));
+        await tester.runAsync(
+          () => session.dispatch(EditSource(heightModel(14))),
+        );
+        await tester.pumpWidget(_Host(session, [], reduceMotion: reduced));
+        await tester.pump();
+        expect(tester.hasRunningAnimations, !reduced);
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
   for (final commitReturn in [true, false]) {
     testWidgets(
       commitReturn
@@ -256,7 +479,7 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('trail semantic activation still returns to the step', (
+  testWidgets('trail semantic activation previews before explicit return', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -271,10 +494,63 @@ void main() {
     );
     step.owner!.performAction(step.id, SemanticsAction.tap);
     await tester.pump();
+    expect(actions, isEmpty);
+    expect(find.textContaining('Return here:'), findsOneWidget);
+    final confirm = tester.getSemantics(find.bySemanticsLabel('Return here ⏎'));
+    confirm.owner!.performAction(confirm.id, SemanticsAction.tap);
+    await tester.pump();
     expect((actions.single as ReturnToTrail).node, '1');
     await tester.pumpWidget(const SizedBox.shrink());
     semantics.dispose();
   });
+
+  testWidgets(
+    'trail step and scroll semantics remain independently reachable',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final semantics = tester.ensureSemantics();
+      final session = (await tester.runAsync(_open))!;
+      addTearDown(() => tester.runAsync(session.close));
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+          () => session.dispatch(EditSource(heightModel(12 + i))),
+        );
+      }
+      await tester.pumpWidget(_Host(session, []));
+      await tester.pumpAndSettle();
+      final step = tester.getSemantics(
+        find.bySemanticsLabel(
+          'Step 5, Model edit: Edited source, earlier step',
+        ),
+      );
+      expect(step.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      final titles = <String>[];
+      step.visitChildren((child) {
+        titles.add(child.label);
+        return true;
+      });
+      expect(titles, contains('Edited source'));
+      var hasScrollAction = false;
+      void visit(SemanticsNode node) {
+        final data = node.getSemanticsData();
+        hasScrollAction |=
+            data.hasAction(SemanticsAction.scrollLeft) ||
+            data.hasAction(SemanticsAction.scrollRight);
+        node.visitChildren((child) {
+          visit(child);
+          return true;
+        });
+      }
+
+      visit(tester.binding.rootPipelineOwner.semanticsOwner!.rootSemanticsNode!);
+      expect(hasScrollAction, isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+      semantics.dispose();
+    },
+  );
 
   testWidgets('keyboard journey: preview, return, branch, switch branch', (
     tester,
@@ -284,7 +560,7 @@ void main() {
     final actions = <WorkbenchAction>[];
     await tester.pumpWidget(_Host(session, actions));
     await tester.pump();
-    expect(find.text('○ 01 Opened study'), findsOneWidget);
+    expect(find.text('Opened study'), findsOneWidget);
 
     await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
     await tester.pump();
@@ -294,11 +570,11 @@ void main() {
       );
     });
     await tester.pump();
-    expect(find.text('✎ Draft · 1 error'), findsOneWidget);
+    expect(find.text('Draft · 1 error'), findsOneWidget);
     await tester.runAsync(() => session.dispatch(EditSource(heightModel(14))));
     await tester.pump();
-    expect(find.text('✎ Draft · 1 error'), findsNothing);
-    expect(find.text('● 03 Edited source'), findsOneWidget);
+    expect(find.text('Draft · 1 error'), findsNothing);
+    expect(find.text('03'), findsOneWidget);
     await tester.runAsync(
       () => session.dispatch(const ScrubTo(two, ScrubPhase.end)),
     );
@@ -307,8 +583,8 @@ void main() {
     );
     await tester.runAsync(() => session.dispatch(const UndoModelEdit()));
     await tester.pump();
-    expect(find.text('◇ 04 Inspected height'), findsOneWidget);
-    expect(find.text('↶ 05 Undid edited source'), findsOneWidget);
+    expect(find.text('Inspected height'), findsOneWidget);
+    expect(find.text('Undid edited source'), findsOneWidget);
 
     // Tab into the trail: the current step is focused and its Undo target named.
     await _key(tester, LogicalKeyboardKey.tab);
@@ -339,19 +615,34 @@ void main() {
       hasLength(5),
       reason: 'a return removes nothing',
     );
-    expect(find.text('│ ahead'), findsOneWidget);
-    expect(find.text('◇ 04 Inspected height'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        'Step 4, Observation: Inspected height, ahead of the current step',
+      ),
+      findsOneWidget,
+    );
 
     // Branch from 02; the old line stays behind ↑/↓.
     await tester.runAsync(() => session.dispatch(EditSource(heightModel(20))));
     await tester.pump();
-    expect(find.text('● 06 Edited source'), findsOneWidget);
-    expect(find.text('⑂ 2/2'), findsOneWidget);
+    expect(find.text('06'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        'Step 3, Model edit: Edited source, on another branch',
+      ),
+      findsOneWidget,
+    );
     await _key(tester, LogicalKeyboardKey.arrowUp);
-    expect(find.text('⑂ 1/2'), findsOneWidget);
-    expect(find.text('● 03 Edited source'), findsOneWidget);
-    expect(find.text('│ other branch'), findsOneWidget);
-    expect(find.text('● 06 Edited source'), findsNothing);
+    expect(
+      find.bySemanticsLabel(
+        'Step 3, Model edit: Edited source, on another branch',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('Step 6, Model edit: Edited source, current step'),
+      findsOneWidget,
+    );
     await _key(tester, LogicalKeyboardKey.escape);
     expect(find.textContaining('Current step'), findsOneWidget);
   });
@@ -373,7 +664,7 @@ void main() {
     await tester.pump();
     expect(tester.hasRunningAnimations, isFalse);
     expect(
-      tester.getTopLeft(find.text('○ 01 Opened study')).dx,
+      tester.getTopLeft(find.text('Opened study')).dx,
       greaterThanOrEqualTo(0),
     );
   });

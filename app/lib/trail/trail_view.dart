@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -88,6 +91,7 @@ class TrailView extends StatefulWidget {
     this.reduceMotion,
     this.documentOf = revisionDocument,
     this.focusNode,
+    this.scrubPreview,
   });
 
   final WorkbenchState state;
@@ -98,6 +102,9 @@ class TrailView extends StatefulWidget {
   final ModelDocument documentOf;
   final FocusNode? focusNode;
 
+  /// A gesture in progress, not a recorded trail step.
+  final ({String from, String to})? scrubPreview;
+
   @override
   State<TrailView> createState() => _TrailViewState();
 }
@@ -106,15 +113,14 @@ enum _Place { current, earlier, ahead, aside }
 
 const _draftId = '\u0000draft';
 
-/// Height of the trail's line; the detail floats above it.
-const trailLineHeight = 30.0;
-
 class _TrailViewState extends State<TrailView> {
   final _prefer = <TrailId, TrailId>{};
   TrailId? _anchor;
   final _keys = <TrailId, GlobalKey>{};
   final _pendingTaps = <TrailId, FocusNode?>{};
   final _scroll = ScrollController();
+  final _trailTarget = GlobalKey();
+  final _previewKey = GlobalKey();
   final _link = LayerLink();
   final _portal = OverlayPortalController();
   FocusNode? _ownFocus;
@@ -145,6 +151,17 @@ class _TrailViewState extends State<TrailView> {
   void didUpdateWidget(TrailView old) {
     super.didUpdateWidget(old);
     final graph = _graph;
+    bool visible(({String from, String to})? preview) =>
+        preview != null && preview.from != preview.to;
+    if (!visible(old.scrubPreview) && visible(widget.scrubPreview)) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _revealContext(_previewKey.currentContext, alignment: 0),
+      );
+    } else if (visible(old.scrubPreview) && !visible(widget.scrubPreview)) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _reveal(graph.cursor),
+      );
+    }
     if (old.state.trail.cursor != graph.cursor) {
       _pendingTaps.clear();
       _focused = graph.cursor;
@@ -208,11 +225,14 @@ class _TrailViewState extends State<TrailView> {
   }
 
   void _reveal(TrailId id) {
-    final target = _keys[id]?.currentContext;
+    _revealContext(_keys[id]?.currentContext);
+  }
+
+  void _revealContext(BuildContext? target, {double alignment = 0.5}) {
     if (target == null || !mounted) return;
     Scrollable.ensureVisible(
       target,
-      alignment: 0.5,
+      alignment: alignment,
       duration: _reduceMotion
           ? Duration.zero
           : const Duration(milliseconds: 160),
@@ -235,6 +255,26 @@ class _TrailViewState extends State<TrailView> {
       _anchor = _graph.isAncestor(next.id, _graph.cursor) ? null : next.id;
     });
     _focusOn(next.id);
+  }
+
+  void _focusBranch(TrailNode node) {
+    final parent = node.parent;
+    if (parent == null) return;
+    setState(() {
+      _prefer[parent] = node.id;
+      _anchor = _graph.isAncestor(node.id, _graph.cursor) ? null : node.id;
+      _focused = node.id;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(node.id));
+  }
+
+  void _preview(TrailId id, TrailNode? branch) {
+    _focus.requestFocus();
+    if (branch == null) {
+      _focusOn(id);
+    } else {
+      _focusBranch(branch);
+    }
   }
 
   void _return(TrailId id) {
@@ -290,74 +330,137 @@ class _TrailViewState extends State<TrailView> {
     );
     final graph = _graph;
     final line = _line;
-    var separated = false;
+    final lineHeight = (MediaQuery.textScalerOf(context).scale(12) * 1.4)
+        .ceilToDouble();
+    final headerHeight = math.max(44.0, lineHeight * 2);
+    final baseline = (headerHeight - lineHeight * 2) / 2 + lineHeight * 1.5;
     final detailId = _hovered ?? (_hasFocus ? _focused : null);
     final children = <Widget>[];
     for (final (index, node) in line.indexed) {
       final place = _placeOf(node.id);
-      if (!separated && (place == _Place.ahead || place == _Place.aside)) {
-        separated = true;
+      if (index > 0) {
         children.add(
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text(
-              place == _Place.ahead ? '│ ahead' : '│ other branch',
-              style: base,
-            ),
+          _Connector(
+            color: scheme.secondary,
+            height: headerHeight,
+            baseline: baseline,
           ),
         );
-      } else if (index > 0) {
-        children.add(_Connector(color: scheme.secondary));
       }
+      final next = index + 1 < line.length ? line[index + 1].id : null;
+      final alternatives = graph
+          .childrenOf(node.id)
+          .where((child) => child.id != next)
+          .toList();
       children.add(
-        _stop(
-          node.id,
-          trailNodeTitle(graph, node),
-          semantics: _semantics(node, place),
-          current: place == _Place.current,
-          ahead: place == _Place.ahead || place == _Place.aside,
-          base: base,
-          scheme: scheme,
+        IntrinsicWidth(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  _stop(
+                    node.id,
+                    node.label,
+                    glyph: trailGlyph(node.kind),
+                    ordinal: graph.ordinal(node.id).toString().padLeft(2, '0'),
+                    semantics: _semantics(node, place),
+                    current: place == _Place.current,
+                    ahead: place == _Place.ahead || place == _Place.aside,
+                    height: headerHeight,
+                    base: base,
+                    scheme: scheme,
+                  ),
+                  Expanded(
+                    child: _Connector(
+                      color: scheme.secondary,
+                      height: headerHeight,
+                      baseline: baseline,
+                      width: 0,
+                    ),
+                  ),
+                ],
+              ),
+              if (alternatives.isNotEmpty)
+                _branches(alternatives, headerHeight - baseline, base, scheme),
+            ],
+          ),
         ),
       );
-      final siblings = node.parent == null
-          ? const <TrailNode>[]
-          : graph.childrenOf(node.parent!);
-      if (siblings.length > 1) {
-        final at = siblings.indexWhere((s) => s.id == node.id) + 1;
-        children.add(
-          Tooltip(
-            message: 'Branch $at of ${siblings.length} · ↑/↓ to switch',
-            child: GestureDetector(
-              onTap: () {
-                _focused = node.id;
-                _switchBranch(1);
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text('⑂ $at/${siblings.length}', style: base),
-              ),
-            ),
-          ),
-        );
-      }
       if (node.id == graph.cursor) {
         if (_hasDraft) {
-          children.add(_Connector(color: scheme.secondary, dashed: true));
+          children.add(
+            _Connector(
+              color: scheme.secondary,
+              height: headerHeight,
+              baseline: baseline,
+              dashed: true,
+            ),
+          );
           children.add(
             _stop(
               _draftId,
               _draftTitle(),
+              glyph: '✎',
               semantics: 'Draft, not on the trail yet. ${_draftTitle()}',
               current: false,
               ahead: false,
               draft: true,
+              height: headerHeight,
               base: base,
               scheme: scheme,
             ),
           );
         }
+        if (widget.scrubPreview case final preview?
+            when preview.from != preview.to) {
+          children.add(
+            _Connector(
+              color: scheme.secondary,
+              height: headerHeight,
+              baseline: baseline,
+              dashed: true,
+            ),
+          );
+          children.add(
+            Semantics(
+              key: _previewKey,
+              excludeSemantics: true,
+              label:
+                  'Scrubbing from ${preview.from} to '
+                  '${preview.to}, provisional, not a trail step',
+              child: SizedBox(
+                height: headerHeight,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('', style: base),
+                    Text(
+                      '◇ provisional ${preview.from} → ${preview.to}',
+                      style: base.copyWith(fontStyle: FontStyle.italic),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
       }
+    }
+    final preview = widget.scrubPreview;
+    if (line.length == 1 &&
+        !_hasDraft &&
+        (preview == null || preview.from == preview.to)) {
+      children.add(
+        _Connector(
+          color: scheme.secondary,
+          height: headerHeight,
+          baseline: baseline,
+          width: 24,
+        ),
+      );
     }
     return Focus(
       focusNode: _focus,
@@ -374,6 +477,7 @@ class _TrailViewState extends State<TrailView> {
           style: base,
           child: LayoutBuilder(
             builder: (context, constraints) => CompositedTransformTarget(
+              key: _trailTarget,
               link: _link,
               child: OverlayPortal(
                 controller: _portal,
@@ -389,21 +493,40 @@ class _TrailViewState extends State<TrailView> {
                           alignment: Alignment.bottomLeft,
                           child: SizedBox(
                             width: constraints.maxWidth.isFinite
-                                ? constraints.maxWidth
+                                ? math.min(
+                                    constraints.maxWidth,
+                                    MediaQuery.textScalerOf(context).scale(12) *
+                                        35,
+                                  )
                                 : 480,
                             child: DefaultTextStyle(
                               style: base,
-                              child: _detail(detailId, base, scheme),
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight: math.max(
+                                    0,
+                                    (_trailTarget.currentContext
+                                                    ?.findRenderObject()
+                                                as RenderBox?)
+                                            ?.localToGlobal(Offset.zero)
+                                            .dy ??
+                                        MediaQuery.sizeOf(context).height,
+                                  ),
+                                ),
+                                child: SingleChildScrollView(
+                                  child: _detail(detailId, base, scheme),
+                                ),
+                              ),
                             ),
                           ),
                         ),
                       ),
-                child: SizedBox(
-                  height: trailLineHeight,
-                  child: SingleChildScrollView(
-                    controller: _scroll,
-                    scrollDirection: Axis.horizontal,
-                    child: Row(children: children),
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: children,
                   ),
                 ),
               ),
@@ -419,9 +542,9 @@ class _TrailViewState extends State<TrailView> {
         .where((d) => d.severity == DiagnosticSeverity.error)
         .length;
     return switch (errors) {
-      0 => '✎ Draft',
-      1 => '✎ Draft · 1 error',
-      _ => '✎ Draft · $errors errors',
+      0 => 'Draft',
+      1 => 'Draft · 1 error',
+      _ => 'Draft · $errors errors',
     };
   }
 
@@ -439,16 +562,82 @@ class _TrailViewState extends State<TrailView> {
   Widget _stop(
     TrailId id,
     String title, {
+    required String glyph,
+    String? ordinal,
     required String semantics,
     required bool current,
     required bool ahead,
     bool draft = false,
+    TrailNode? branch,
+    required double height,
     required TextStyle base,
     required ColorScheme scheme,
   }) {
     final focused = _hasFocus && _focused == id;
-    final ink = current || draft ? scheme.onSurface : scheme.secondary;
+    final hovered = _hovered == id;
+    final markerSize = math.max(
+      18.0,
+      MediaQuery.textScalerOf(context).scale(11) * 1.3,
+    );
+    final ink = current || draft || focused || hovered
+        ? scheme.onSurface
+        : scheme.secondary;
     final key = _keys.putIfAbsent(id, GlobalKey.new);
+    final label = Text(
+      title,
+      maxLines: 1,
+      style: base.copyWith(
+        color: draft && widget.state.draft.diagnostics.isNotEmpty
+            ? scheme.error
+            : ink,
+        decoration: focused ? TextDecoration.underline : null,
+        decorationColor: scheme.onSurface,
+        fontStyle: ahead ? FontStyle.italic : null,
+      ),
+    );
+    final number = Text(
+      ordinal ?? '',
+      style: base.copyWith(color: ink, fontStyle: FontStyle.italic),
+    );
+    final marker = TweenAnimationBuilder<double>(
+      tween: Tween(end: current ? 1 : 0),
+      duration: _reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      builder: (context, amount, child) => CustomPaint(
+        foregroundPainter: _CurrentRing(ink, amount),
+        child: child,
+      ),
+      child: SizedBox(
+        width: markerSize,
+        height: markerSize,
+        child: Center(
+          child: Text(glyph, style: base.copyWith(color: ink, fontSize: 11)),
+        ),
+      ),
+    );
+    final content = branch == null
+        ? Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(padding: const EdgeInsets.only(left: 4), child: number),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [marker, const SizedBox(width: 4), label],
+              ),
+            ],
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              marker,
+              const SizedBox(width: 4),
+              number,
+              const SizedBox(width: 5),
+              label,
+            ],
+          );
     return MouseRegion(
       key: key,
       cursor: SystemMouseCursors.click,
@@ -470,47 +659,132 @@ class _TrailViewState extends State<TrailView> {
             if (focused != beforeTap && !_focus.hasFocus) {
               return;
             }
-            _focus.requestFocus();
-            _focusOn(id);
+            _preview(id, branch);
           },
           onTapCancel: () => _pendingTaps.remove(id),
           onDoubleTap: () => _return(id),
           child: Semantics(
+            container: true,
+            explicitChildNodes: true,
             button: !current && !draft,
             selected: current,
             focused: focused,
             label: semantics,
-            onTap: current || draft ? null : () => _return(id),
-            excludeSemantics: true,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 26),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: current
-                    ? scheme.onSurface.withValues(alpha: 0.08)
-                    : null,
-                border: Border.all(
-                  color: focused ? scheme.onSurface : const Color(0x00000000),
-                  width: 1,
-                ),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                title,
-                maxLines: 1,
-                style: base.copyWith(
-                  color: draft && widget.state.draft.diagnostics.isNotEmpty
-                      ? scheme.error
-                      : ink,
-                  decoration: current ? TextDecoration.underline : null,
-                  decorationColor: scheme.onSurface,
-                  fontStyle: ahead ? FontStyle.italic : null,
+            hint: current || draft
+                ? null
+                : 'Activate to preview; use Return here or Enter to return',
+            onTap: current || draft ? null : () => _preview(id, branch),
+            child: Semantics(
+              container: true,
+              label: title,
+              child: ExcludeSemantics(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 44),
+                  child: SizedBox(height: height, child: content),
                 ),
               ),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _branches(
+    List<TrailNode> nodes,
+    double startAbove,
+    TextStyle base,
+    ColorScheme scheme,
+  ) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    final markerSize = math.max(18.0, scaler.scale(11) * 1.3);
+    double textWidth(String text, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: style),
+        textDirection: direction,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      return painter.width;
+    }
+
+    final widths = <double>[
+      for (final node in nodes)
+        math.max(
+          44,
+          markerSize +
+              4 +
+              textWidth(
+                _graph.ordinal(node.id).toString().padLeft(2, '0'),
+                base.copyWith(fontStyle: FontStyle.italic),
+              ) +
+              5 +
+              textWidth(
+                node.label,
+                base.copyWith(fontStyle: FontStyle.italic),
+              ) +
+              16,
+        ),
+    ];
+    final height = math.max(44.0, scaler.scale(12) * 1.4);
+    var offset = 28.0;
+    final ends = <double>[];
+    for (final width in widths) {
+      ends.add(offset + markerSize / 2);
+      offset += width;
+    }
+    return SizedBox(
+      width: offset,
+      height: height,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: TweenAnimationBuilder<double>(
+              key: ValueKey(
+                nodes.map((node) => '${node.id.length}:${node.id}').join(),
+              ),
+              tween: Tween(begin: 0, end: 1),
+              duration: _reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              builder: (context, amount, _) => CustomPaint(
+                painter: _BranchLines(
+                  scheme.secondary,
+                  startAbove,
+                  height / 2,
+                  markerSize / 2,
+                  ends,
+                  amount,
+                ),
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              const SizedBox(width: 28),
+              for (final (index, node) in nodes.indexed)
+                SizedBox(
+                  width: widths[index],
+                  child: _stop(
+                    node.id,
+                    node.label,
+                    glyph: trailGlyph(node.kind),
+                    ordinal: _graph.ordinal(node.id).toString().padLeft(2, '0'),
+                    semantics: _semantics(node, _placeOf(node.id)),
+                    current: node.id == _graph.cursor,
+                    ahead: true,
+                    branch: node,
+                    height: height,
+                    base: base,
+                    scheme: scheme,
+                  ),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -560,18 +834,12 @@ class _TrailViewState extends State<TrailView> {
           border: Border.all(color: scheme.secondary.withValues(alpha: 0.5)),
           borderRadius: BorderRadius.circular(4),
         ),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(impact, style: base.copyWith(color: scheme.onSurface)),
-                  Text(what, style: base),
-                ],
-              ),
-            ),
+            Text(impact, style: base.copyWith(color: scheme.onSurface)),
+            Text(what, style: base),
             if (canReturn)
               TextButton(
                 onPressed: () => _return(id),
@@ -590,13 +858,119 @@ class _TrailViewState extends State<TrailView> {
 }
 
 class _Connector extends StatelessWidget {
-  const _Connector({required this.color, this.dashed = false});
+  const _Connector({
+    required this.color,
+    required this.height,
+    required this.baseline,
+    this.dashed = false,
+    this.width = 48,
+  });
 
   final Color color;
   final bool dashed;
+  final double height;
+  final double baseline;
+  final double width;
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
-    child: Text(dashed ? '┄' : '─', style: TextStyle(color: color)),
+    child: SizedBox(
+      width: width,
+      height: height,
+      child: CustomPaint(painter: _LinePainter(color, baseline, dashed)),
+    ),
   );
+}
+
+class _LinePainter extends CustomPainter {
+  const _LinePainter(this.color, this.y, this.dashed);
+  final Color color;
+  final double y;
+  final bool dashed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.5)
+      ..strokeWidth = 0.7;
+    if (!dashed) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+      return;
+    }
+    for (var x = 0.0; x < size.width; x += 6) {
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(math.min(x + 3, size.width), y),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LinePainter old) =>
+      old.color != color || old.y != y || old.dashed != dashed;
+}
+
+class _CurrentRing extends CustomPainter {
+  const _CurrentRing(this.color, this.amount);
+  final Color color;
+  final double amount;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (amount == 0) return;
+    canvas.drawCircle(
+      size.center(Offset.zero),
+      size.shortestSide * (0.33 + 0.12 * amount),
+      Paint()
+        ..color = color.withValues(alpha: amount)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CurrentRing old) =>
+      old.color != color || old.amount != amount;
+}
+
+class _BranchLines extends CustomPainter {
+  const _BranchLines(
+    this.color,
+    this.startAbove,
+    this.endY,
+    this.startX,
+    this.ends,
+    this.amount,
+  );
+  final Color color;
+  final double startAbove;
+  final double endY;
+  final double startX;
+  final List<double> ends;
+  final double amount;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.5)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.7;
+    for (final end in ends) {
+      final path = Path()
+        ..moveTo(startX, -startAbove)
+        ..cubicTo(startX, endY * 0.65, end - 14, endY, end, endY);
+      final metric = path.computeMetrics().first;
+      canvas.drawPath(metric.extractPath(0, metric.length * amount), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BranchLines old) =>
+      old.color != color ||
+      old.startAbove != startAbove ||
+      old.endY != endY ||
+      old.startX != startX ||
+      old.amount != amount ||
+      !listEquals(old.ends, ends);
 }

@@ -692,6 +692,48 @@ final class _OrbitPainter extends CustomPainter {
           if (!staleMarks.contains(mark.id)) {
             paint.style = PaintingStyle.fill;
             canvas.drawCircle(point, radius, paint);
+double? _coordinateAtPoint(
+  List<SceneMark?>? path,
+  List<AxisCoordinate> coordinates,
+  _Camera camera,
+  Offset point, {
+  required double maxDistance,
+}) {
+  if (path == null || path.length != coordinates.length) return null;
+  var distance = maxDistance;
+  double? coordinate;
+  for (var i = 0; i < path.length; i++) {
+    final mark = path[i];
+    final value = coordinates[i].number;
+    final current = mark == null ? null : camera.point(mark);
+    if (value == null || !value.isFinite || current == null) continue;
+    final pointDistance = (point - current).distance;
+    if (pointDistance < distance) {
+      distance = pointDistance;
+      coordinate = value;
+    }
+    if (i == 0) continue;
+    final priorMark = path[i - 1];
+    final priorValue = coordinates[i - 1].number;
+    final prior = priorMark == null ? null : camera.point(priorMark);
+    if (prior == null || priorValue == null || !priorValue.isFinite) continue;
+    final delta = current - prior;
+    final lengthSquared = delta.distanceSquared;
+    if (lengthSquared <= 0) continue;
+    final relative = point - prior;
+    final fraction =
+        ((relative.dx * delta.dx + relative.dy * delta.dy) / lengthSquared)
+            .clamp(0.0, 1.0);
+    final projected = prior + delta * fraction;
+    final segmentDistance = (point - projected).distance;
+    if (segmentDistance < distance) {
+      distance = segmentDistance;
+      coordinate = priorValue + (value - priorValue) * fraction;
+    }
+  }
+  return coordinate;
+}
+
           }
         case MarkKind.line:
           final other = camera.point(mark, '2');
@@ -722,6 +764,105 @@ final class _OrbitPainter extends CustomPainter {
     final lastCoordinate = coordinates.last.number;
     if (firstCoordinate == null || lastCoordinate == null) return;
     int? labelLane;
+bool _segmentIntersectsRect(Offset a, Offset b, Rect rect) {
+  var lo = 0.0;
+  var hi = 1.0;
+  final delta = b - a;
+  for (final (start, direction, min, max) in [
+    (a.dx, delta.dx, rect.left, rect.right),
+    (a.dy, delta.dy, rect.top, rect.bottom),
+  ]) {
+    if (direction.abs() < 1e-9) {
+      if (start < min || start > max) return false;
+      continue;
+    }
+    final first = (min - start) / direction;
+    final last = (max - start) / direction;
+    lo = math.max(lo, math.min(first, last));
+    hi = math.min(hi, math.max(first, last));
+    if (lo > hi) return false;
+  }
+  return true;
+}
+
+Rect _guideLabelRect({
+  required Size size,
+  required Offset guide,
+  required String text,
+  required TextStyle style,
+  required TextScaler textScaler,
+  required List<List<SceneMark?>> paths,
+  required _Camera camera,
+  required Offset? cursorStart,
+  required Offset? cursorEnd,
+  required bool avoidPlot,
+  bool minTarget = false,
+}) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+  )..layout(maxWidth: math.max(1.0, size.width - 8));
+  final width = math.max(
+    painter.width,
+    minTarget ? math.min(44.0, size.width) : 0.0,
+  );
+  final height = math.max(
+    painter.height,
+    minTarget ? math.min(44.0, size.height) : 0.0,
+  );
+  painter.dispose();
+  Rect bounded(Offset position) => Rect.fromLTWH(
+    position.dx.clamp(0.0, math.max(0.0, size.width - width)),
+    position.dy.clamp(0.0, math.max(0.0, size.height - height)),
+    width,
+    height,
+  );
+
+  if (!avoidPlot) {
+    return bounded(
+      Offset(
+        (guide.dx + 8).clamp(4.0, math.max(4.0, size.width - 160)),
+        (guide.dy + 8).clamp(4.0, math.max(4.0, size.height - 24)),
+      ),
+    );
+  }
+  final candidates = [
+    guide + const Offset(8, 8),
+    guide + Offset(8, -height - 8),
+    guide + Offset(-width - 8, 8),
+    guide + Offset(-width - 8, -height - 8),
+  ].map(bounded);
+  Rect? best;
+  var bestScore = double.infinity;
+  for (final candidate in candidates) {
+    final clear = candidate.inflate(3);
+    var score = (candidate.center - guide).distance;
+    if (cursorStart != null &&
+        cursorEnd != null &&
+        _segmentIntersectsRect(cursorStart, cursorEnd, clear)) {
+      score += size.longestSide * 10;
+    }
+    for (final path in paths) {
+      Offset? previous;
+      for (final mark in path) {
+        final point = mark == null ? null : camera.point(mark);
+        if (point != null &&
+            previous != null &&
+            _segmentIntersectsRect(previous, point, clear)) {
+          score += size.longestSide;
+        }
+        previous = point;
+      }
+    }
+    if (score < bestScore) {
+      bestScore = score;
+      best = candidate;
+    }
+  }
+  return best!;
+}
+
     var labelExtent = 0.0;
     for (final (index, scope) in shown.indexed) {
       if (scope.point) continue;

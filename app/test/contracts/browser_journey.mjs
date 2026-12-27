@@ -260,7 +260,7 @@ async function exerciseStudy() {
   await waitFor('height 11\\.75');
   assert.equal(await evalPage(semanticRect, 'draft has [0-9]+ error'), null);
   const scrubber = await waitFor('^Scrub t, in seconds$');
-  await clickAt(scrubber.x, scrubber.y);
+  await clickAt(scrubber.left + 5, scrubber.y);
   await key('Home', 'Home', 36);
   await waitFor('\\bCoordinate 0 seconds\\b');
   await waitFor('^height 14(?:\\s|$)');
@@ -433,7 +433,8 @@ async function exerciseSite(positionInput = false) {
 async function exerciseViewports() {
   await tab.send('Page.navigate', {url: app});
   await waitFor('height 0\\.30625');
-  for (const [width, height] of [[1429, 675], [1280, 600], [800, 600], [390, 844]]) {
+  await waitFor('Floor continued from sampled view outside playback range');
+  for (const [width, height] of [[1440, 900], [1429, 675], [1280, 600], [800, 600], [390, 844], [453, 292]]) {
     await tab.send('Emulation.setDeviceMetricsOverride', {
       width, height, deviceScaleFactor: 1, mobile: false,
     });

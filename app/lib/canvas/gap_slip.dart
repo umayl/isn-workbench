@@ -26,7 +26,13 @@ class GapSlip extends StatelessWidget {
     label: '$stream has no value at coordinate $coordinate',
     child: DecoratedBox(
       decoration: BoxDecoration(
-        color: palette.ground,
+        color: palette.brightness == Brightness.light
+            ? Color.lerp(
+                palette.ground,
+                palette.workbench.colour('global.surface.raised'),
+                .4,
+              )
+            : palette.ground,
         border: Border.all(color: palette.secondary, width: palette.hairline),
       ),
       child: Padding(

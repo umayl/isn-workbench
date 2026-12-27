@@ -15,6 +15,7 @@ class OrbitInstrument extends StatefulWidget {
     required this.palette,
     required this.frame,
     required this.paths,
+    this.floorExtensions = const [],
     required this.gaps,
     this.hiddenGuide = const {},
     required this.traceCoordinates,
@@ -30,6 +31,7 @@ class OrbitInstrument extends StatefulWidget {
   final OrbitTheme palette;
   final ReadFrame? frame;
   final List<List<SceneMark?>> paths;
+  final List<List<SceneMark?>> floorExtensions;
   final Set<int> gaps;
   final Set<int> hiddenGuide;
   final List<AxisCoordinate> traceCoordinates;
@@ -95,6 +97,10 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
           final frame = widget.frame;
           final paths = widget.paths;
           final lanes = frame?.request.context.view.id == 'lanes';
+          final desktopOrbit =
+              size.width >= 900 &&
+              size.height >= 600 &&
+              frame?.request.context.view.id == 'orbit';
           final marks = frame?.marks ?? const <SceneMark>[];
           final camera = _Camera.fit(
             size,
@@ -102,6 +108,7 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
             marks,
             zoom: _zoom,
             proportional: !lanes,
+            desktopOrbit: desktopOrbit,
           );
           final readingEntry = frame?.readings.entries.firstOrNull;
           final reading = readingEntry?.value;
@@ -126,9 +133,33 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
             if (direction.distance > 0.001) {
               final unit = direction / direction.distance;
               cursorStart = guide - unit * 14;
-              cursorEnd =
-                  floor +
-                  unit * math.max(100, (selected - floor).distance + 24);
+              var length = math.max(
+                desktopOrbit ? 200.0 : 100.0,
+                (selected - floor).distance + 24,
+              );
+              if (desktopOrbit) {
+                double edgeDistance(
+                  double origin,
+                  double delta,
+                  double extent,
+                ) {
+                  if (delta > .001) return (extent - 8 - origin) / delta;
+                  if (delta < -.001) return (8 - origin) / delta;
+                  return double.infinity;
+                }
+
+                length = math.max(
+                  0,
+                  math.min(
+                    length,
+                    math.min(
+                      edgeDistance(floor.dx, unit.dx, size.width),
+                      edgeDistance(floor.dy, unit.dy, size.height),
+                    ),
+                  ),
+                );
+              }
+              cursorEnd = floor + unit * length;
             }
           }
           final note = switch (reading?.kind) {
@@ -141,12 +172,13 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
             null => null,
           };
           final labelAnchor = cursorEnd ?? selected;
+          final maxNoteLeft = math.max(12.0, size.width - 180);
           final noteLeft = labelAnchor == null
               ? 12.0
-              : (labelAnchor.dx + 8).clamp(
-                  12.0,
-                  math.max(12.0, size.width - 180),
-                );
+              : (desktopOrbit && labelAnchor.dx + 8 > maxNoteLeft
+                        ? labelAnchor.dx - 248
+                        : labelAnchor.dx + 8)
+                    .clamp(12.0, maxNoteLeft);
           final noteTop = labelAnchor == null
               ? 36.0
               : (labelAnchor.dy - 22).clamp(
@@ -159,6 +191,8 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
               'VISN canvas',
               if (widget.gaps.isNotEmpty && widget.guideReading != null)
                 '${widget.guideReading} has sampled gaps',
+              if (desktopOrbit && widget.floorExtensions.isNotEmpty)
+                'Floor continued from sampled view outside playback range',
               if (widget.scopes.isNotEmpty)
                 '${widget.scopes.length} supported authored scopes, lines '
                     '${widget.scopes.map((scope) => scope.line).join(', ')}; '
@@ -204,6 +238,9 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                           palette: widget.palette,
                           camera: camera,
                           paths: paths,
+                          floorExtensions: desktopOrbit
+                              ? widget.floorExtensions
+                              : const [],
                           gaps: widget.gaps,
                           hiddenGuide: widget.hiddenGuide,
                           marks: marks,
@@ -229,6 +266,9 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                           palette: widget.palette,
                           camera: camera,
                           paths: paths,
+                          floorExtensions: desktopOrbit
+                              ? widget.floorExtensions
+                              : const [],
                           gaps: widget.gaps,
                           hiddenGuide: widget.hiddenGuide,
                           marks: marks,
@@ -257,6 +297,9 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                         style: TextButton.styleFrom(
                           foregroundColor: widget.palette.ink,
                           padding: const EdgeInsets.symmetric(horizontal: 8),
+                          alignment: desktopOrbit
+                              ? Alignment.centerLeft
+                              : Alignment.center,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -275,6 +318,7 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                                     text: note,
                                     style: TextStyle(
                                       fontFamily: widget.palette.notationFont,
+                                      fontSize: desktopOrbit ? 20 : null,
                                     ),
                                   ),
                                 ],
@@ -418,6 +462,7 @@ final class _Camera {
     Iterable<SceneMark> marks, {
     required double zoom,
     required bool proportional,
+    required bool desktopOrbit,
   }) {
     // Keep the camera stable while scrubbing; only use the current mark
     // when there is no bounded trajectory to fit.
@@ -444,11 +489,15 @@ final class _Camera {
     final x = plot.width / math.max(1, bounds.width);
     final y = plot.height / math.max(1, bounds.height);
     final equal = math.min(x, y);
+    final compositionScale = desktopOrbit ? .98 : 1.0;
+    final center = desktopOrbit
+        ? plot.center.translate(-size.width * .07, size.height * .01)
+        : plot.center;
     return _Camera(
-      plot.center,
+      center,
       bounds.center,
-      (proportional ? equal : x) * zoom,
-      (proportional ? equal : y) * zoom,
+      (proportional ? equal : x) * zoom * compositionScale,
+      (proportional ? equal : y) * zoom * compositionScale,
     );
   }
 
@@ -490,6 +539,7 @@ final class _OrbitPainter extends CustomPainter {
     required this.palette,
     required this.camera,
     required this.paths,
+    required this.floorExtensions,
     required this.gaps,
     required this.hiddenGuide,
     required this.marks,
@@ -507,6 +557,7 @@ final class _OrbitPainter extends CustomPainter {
   final OrbitTheme palette;
   final _Camera camera;
   final List<List<SceneMark?>> paths;
+  final List<List<SceneMark?>> floorExtensions;
   final Set<int> gaps;
   final Set<int> hiddenGuide;
   final List<SceneMark> marks;
@@ -556,6 +607,28 @@ final class _OrbitPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = palette.hairline
           ..color = palette.secondary,
+      );
+    }
+    for (final extension in floorExtensions) {
+      final line = Path();
+      var connected = false;
+      for (final mark in extension) {
+        final point = mark == null ? null : camera.point(mark);
+        if (point == null) {
+          connected = false;
+        } else if (connected) {
+          line.lineTo(point.dx, point.dy);
+        } else {
+          line.moveTo(point.dx, point.dy);
+          connected = true;
+        }
+      }
+      canvas.drawPath(
+        line,
+        Paint()
+          ..strokeWidth = palette.hairline
+          ..color = palette.floor
+          ..style = PaintingStyle.stroke,
       );
     }
     for (final (track, path) in paths.indexed) {
@@ -922,6 +995,7 @@ final class _OrbitPainter extends CustomPainter {
     }
     if (staticLayer) {
       return oldDelegate.paths != paths ||
+          oldDelegate.floorExtensions != floorExtensions ||
           oldDelegate.gaps != gaps ||
           oldDelegate.hiddenGuide != hiddenGuide ||
           oldDelegate.coordinates != coordinates ||

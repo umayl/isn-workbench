@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:isn_workbench/canvas/falling_ball.dart';
 import 'package:isn_workbench/canvas/orbit_instrument.dart';
 import 'package:isn_workbench/canvas/scope_arc.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
@@ -102,6 +103,26 @@ void main() {
       expect(unknown.hiddenGuide, {0});
       expect(unknown.paths[2].single, isNotNull);
       expect(unknown.scopes.single.wins, [true]);
+    },
+  );
+
+  test(
+    'floor continuation comes from the actual view beyond playback',
+    () async {
+      final engine = await ShellBridgeEngine.open(nativeBridge());
+      addTearDown(engine.close);
+      final trace = await engine.trace(
+        initialStudy,
+        ['orbit_floor_view(orbit_radius, {coordinate})'],
+        [at('-0.5'), at('0'), at('3'), at('3.5')],
+      );
+      final floor = trace.paths.single;
+      expect(floor, hasLength(4));
+      expect(floor.every((point) => point != null), isTrue);
+      expect(floor.first!.positions['x'], closeTo(-12, .001));
+      expect(floor.last!.positions['x'], closeTo(12, .001));
+      expect(floor.first!.positions['y'], closeTo(0, .001));
+      expect(floor.last!.positions['y'], closeTo(0, .001));
     },
   );
 
@@ -246,6 +267,55 @@ mask() { [⇒] : signal(), }
     );
     await tester.tap(find.byType(TextButton));
     expect(inspections, 1);
+
+    tester.view.physicalSize = const Size(1000, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final orbitView = (
+      id: 'orbit',
+      label: view.label,
+      source: view.source,
+      query: view.query,
+      origin: view.origin,
+      spread: view.spread,
+      acceptedBindings: view.acceptedBindings,
+    );
+    final endFrame = (
+      request: (
+        ticket: 2,
+        context: (model: model, view: orbitView, coordinate: at('2')),
+      ),
+      marks: <SceneMark>[point(100, 0)],
+      readings: frame.readings,
+      diagnostics: <StudyDiagnostic>[],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OrbitInstrument(
+            palette: palette,
+            frame: endFrame,
+            paths: [
+              [point(0, 0), point(100, 0)],
+              [point(0, 2), point(100, 0)],
+              [point(-10, -4), point(90, -4)],
+            ],
+            gaps: const {},
+            traceCoordinates: [at('0'), at('2')],
+            guideReading: 'mask',
+            staleMarks: const {},
+            onInspect: () {},
+            onViews: (_, _) {},
+            onPlayback: () {},
+            onScrub: (_) {},
+          ),
+        ),
+      ),
+    );
+    final noteBounds = tester.getRect(find.byType(TextButton));
+    expect(noteBounds.left, lessThan(800));
+    expect(noteBounds.right, lessThanOrEqualTo(1000));
     semantics.dispose();
     expect(tester.takeException(), isNull);
   });

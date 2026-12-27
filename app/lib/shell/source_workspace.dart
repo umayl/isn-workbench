@@ -16,6 +16,7 @@ class SourceWorkspace extends StatefulWidget {
     required this.onUndo,
     required this.focusNode,
     this.typographyScale = 1,
+    this.unwrapped = false,
   });
 
   final WorkbenchState state;
@@ -24,6 +25,7 @@ class SourceWorkspace extends StatefulWidget {
   final VoidCallback onUndo;
   final FocusNode focusNode;
   final double typographyScale;
+  final bool unwrapped;
 
   @override
   State<SourceWorkspace> createState() => _SourceWorkspaceState();
@@ -34,6 +36,7 @@ class _SourceWorkspaceState extends State<SourceWorkspace> {
     widget.state.draft.source,
   );
   final _scroll = ScrollController();
+  final _horizontal = ScrollController();
   final _textFieldKey = GlobalKey();
 
   @override
@@ -57,6 +60,7 @@ class _SourceWorkspaceState extends State<SourceWorkspace> {
   @override
   void dispose() {
     _scroll.dispose();
+    _horizontal.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -123,57 +127,101 @@ class _SourceWorkspaceState extends State<SourceWorkspace> {
             ),
             Expanded(
               child: LayoutBuilder(
-                builder: (context, box) => Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(
-                      width: gutterWidth,
-                      child: SourceGutter(
-                        controller: _text,
-                        scroll: _scroll,
-                        editorKey: _textFieldKey,
-                        sourceStyle: style,
-                        numberStyle: style.copyWith(
-                          color: palette.secondary.withValues(alpha: 0.55),
-                          fontSize: 11 * widget.typographyScale,
+                builder: (context, box) {
+                  var sourceWidth = math.max(0.0, box.maxWidth - gutterWidth);
+                  if (widget.unwrapped) {
+                    final theme = Theme.of(context);
+                    final base = theme.useMaterial3
+                        ? theme.textTheme.bodyLarge!
+                        : theme.textTheme.titleMedium!;
+                    final painter = TextPainter(
+                      text: _text.buildTextSpan(
+                        context: context,
+                        style: base.merge(style),
+                        withComposing: false,
+                      ),
+                      textDirection: Directionality.of(context),
+                      textScaler: MediaQuery.textScalerOf(context),
+                    )..layout();
+                    sourceWidth = math.max(sourceWidth, painter.width + 12);
+                    painter.dispose();
+                  }
+                  final editor = Semantics(
+                    container: true,
+                    label: 'ISN source editor',
+                    child: TextField(
+                      key: _textFieldKey,
+                      controller: _text,
+                      focusNode: widget.focusNode,
+                      scrollController: _scroll,
+                      expands: true,
+                      minLines: null,
+                      maxLines: null,
+                      textAlignVertical: TextAlignVertical.top,
+                      keyboardType: TextInputType.multiline,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      spellCheckConfiguration:
+                          const SpellCheckConfiguration.disabled(),
+                      smartDashesType: SmartDashesType.disabled,
+                      smartQuotesType: SmartQuotesType.disabled,
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          vertical: 4,
+                          horizontal: 2,
                         ),
                       ),
+                      style: style,
+                      onChanged: widget.onEdit,
                     ),
-                    Expanded(
-                      child: Semantics(
-                        container: true,
-                        label: 'ISN source editor',
-                        child: TextField(
-                          key: _textFieldKey,
+                  );
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: gutterWidth,
+                        child: SourceGutter(
                           controller: _text,
-                          focusNode: widget.focusNode,
-                          scrollController: _scroll,
-                          expands: true,
-                          minLines: null,
-                          maxLines: null,
-                          textAlignVertical: TextAlignVertical.top,
-                          keyboardType: TextInputType.multiline,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          spellCheckConfiguration:
-                              const SpellCheckConfiguration.disabled(),
-                          smartDashesType: SmartDashesType.disabled,
-                          smartQuotesType: SmartQuotesType.disabled,
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(
-                              vertical: 4,
-                              horizontal: 2,
-                            ),
+                          scroll: _scroll,
+                          editorKey: _textFieldKey,
+                          sourceStyle: style,
+                          numberStyle: style.copyWith(
+                            color: palette.secondary.withValues(alpha: 0.55),
+                            fontSize: 11 * widget.typographyScale,
                           ),
-                          style: style,
-                          onChanged: widget.onEdit,
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                      Expanded(
+                        child: widget.unwrapped
+                            ? Scrollbar(
+                                controller: _horizontal,
+                                thumbVisibility: true,
+                                interactive: true,
+                                notificationPredicate: (notification) =>
+                                    notification.metrics.axis ==
+                                    Axis.horizontal,
+                                child: SingleChildScrollView(
+                                  controller: _horizontal,
+                                  scrollDirection: Axis.horizontal,
+                                  child: SizedBox(
+                                    width: sourceWidth,
+                                    height: box.maxHeight,
+                                    child: Column(
+                                      children: [
+                                        Expanded(child: editor),
+                                        const SizedBox(height: 12),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : editor,
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
             if (errors.isNotEmpty)

@@ -64,6 +64,11 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   static final _traceCoordinates = List<AxisCoordinate>.unmodifiable([
     for (var step = 0; step <= _lastStep; step += 5) coordinateAt(step),
   ]);
+  static final _floorExtensionCoordinates = List<AxisCoordinate>.unmodifiable([
+    for (var step = -50; step <= 0; step += 5) coordinateAt(step),
+    for (var step = _lastStep; step <= _lastStep + 50; step += 5)
+      coordinateAt(step),
+  ]);
   static const InstrumentTrace _emptyTrace = (
     paths: [],
     gaps: <int>{},
@@ -90,6 +95,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   int _traceTicket = 0;
   (RevisionId, String)? _traceKey;
   InstrumentTrace _traceResult = _emptyTrace;
+  List<List<SceneMark?>> _floorExtensions = const [];
   String? _problem;
   bool _opening = true;
 
@@ -204,6 +210,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       if (_traceKey != key) {
         _traceKey = key;
         _traceResult = _emptyTrace;
+        _floorExtensions = const [];
         unawaited(_trace(context));
       }
     }
@@ -247,6 +254,29 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       );
       if (mounted && ticket == _traceTicket) {
         setState(() => _traceResult = result);
+      }
+      if (view.id == 'orbit' && mounted && ticket == _traceTicket) {
+        try {
+          final extension = await _engine!.trace(context, [
+            queries.first,
+          ], _floorExtensionCoordinates);
+          if (mounted &&
+              ticket == _traceTicket &&
+              extension.paths.length == 1 &&
+              extension.paths.single.length ==
+                  _floorExtensionCoordinates.length) {
+            final floor = extension.paths.single;
+            final midpoint = floor.length ~/ 2;
+            setState(() {
+              _floorExtensions = [
+                floor.sublist(0, midpoint),
+                floor.sublist(midpoint),
+              ];
+            });
+          }
+        } on Object catch (error) {
+          debugPrint('Could not draw the extended floor: $error');
+        }
       }
     } on Object catch (error) {
       if (mounted && ticket == _traceTicket) {
@@ -462,6 +492,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                                               child: _source(
                                                 state,
                                                 typographyScale: scale,
+                                                unwrapped: box.maxWidth >= 1500,
                                               ),
                                             ),
                                           ),
@@ -570,11 +601,13 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     WorkbenchState state, {
     FocusNode? focusNode,
     double typographyScale = 1,
+    bool unwrapped = false,
   }) => SourceWorkspace(
     state: state,
     palette: _palette,
     focusNode: focusNode ?? _editor,
     typographyScale: typographyScale,
+    unwrapped: unwrapped,
     onEdit: (source) => unawaited(_send(EditSource(source))),
     onUndo: () => _command(_StudyCommand.undo),
   );
@@ -896,6 +929,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       palette: _palette,
       frame: _controller?.previewFrame ?? state.frame,
       paths: _traceResult.paths,
+      floorExtensions: _floorExtensions,
       gaps: _traceResult.gaps,
       hiddenGuide: _traceResult.hiddenGuide,
       traceCoordinates: _traceCoordinates,

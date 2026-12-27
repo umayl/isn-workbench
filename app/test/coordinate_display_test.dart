@@ -92,30 +92,31 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('reduced motion presents the current value without displacement', (
-    tester,
-  ) async {
-    Widget display(String value) => MaterialApp(
-      home: MediaQuery(
-        data: const MediaQueryData(disableAnimations: true),
-        child: CoordinateDisplay(
-          value: value,
-          unit: '',
-          style: const TextStyle(fontSize: 100),
+  testWidgets(
+    'reduced motion presents the current value without displacement',
+    (tester) async {
+      Widget display(String value) => MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: CoordinateDisplay(
+            value: value,
+            unit: '',
+            style: const TextStyle(fontSize: 100),
+          ),
         ),
-      ),
-    );
-    await tester.pumpWidget(display('2.25'));
-    await tester.pumpWidget(display('1.7'));
-    await tester.pump(const Duration(milliseconds: 60));
-    expect(find.text('1'), findsOneWidget);
-    expect(find.text('.7'), findsOneWidget);
-    expect(
-      tester
-          .widget<Transform>(find.byKey(const ValueKey('coordinate-motion')))
-          .transform
-          .storage[13],
-      0,
-    );
-  });
+      );
+      await tester.pumpWidget(display('2.25'));
+      await tester.pumpWidget(display('1.7'));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('.7'), findsOneWidget);
+      expect(
+        tester
+            .widget<Transform>(find.byKey(const ValueKey('coordinate-motion')))
+            .transform
+            .storage[13],
+        0,
+      );
+    },
+  );
 }

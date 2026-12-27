@@ -41,7 +41,10 @@ class _CoordinateDisplayState extends State<CoordinateDisplay> {
     if (_reducedMotion || oldWidget.value == widget.value) return;
     final before = double.tryParse(oldWidget.value.replaceAll('−', '-'));
     final after = double.tryParse(widget.value.replaceAll('−', '-'));
-    if (before == null || after == null || !before.isFinite || !after.isFinite) {
+    if (before == null ||
+        after == null ||
+        !before.isFinite ||
+        !after.isFinite) {
       _settle?.cancel();
       _direction = 0;
       return;

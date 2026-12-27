@@ -209,6 +209,35 @@ void main() {
       },
     );
 
+    test('changing an existing file destination replaces it in place', () async {
+      final file = (
+        source: PinnedRepositoryFile(
+          'umayl',
+          'lib',
+          'solvers/euler.isn',
+          _newer,
+        ),
+        destination: ImportDestination.data,
+        content: _solvers,
+      );
+      final study = contextOf(_study, imports: [file]);
+      final preview = await service.previewImport((
+        destination: ImportDestination.library,
+        repositoryLink: Uri.parse('umayl/lib/solvers/euler.isn@$_newer'),
+        localFile: null,
+        target: null,
+      ), study);
+      expect(preview.diagnostics.map((d) => d.code), contains('import-update'));
+      expect(
+        preview.diagnostics.map((d) => d.code),
+        isNot(contains('import-present')),
+      );
+      final imports = CoreIntakeService.appliedImports(study.model, preview);
+      expect(imports, hasLength(1));
+      expect(imports.single.destination, ImportDestination.library);
+      expect(imports.single.content, file.content);
+    });
+
     test('an update replaces the same path in its layer position', () async {
       final old = (
         source: PinnedRepositoryFile('umayl', 'lib', 'solvers/euler.isn', _sha),

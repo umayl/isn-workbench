@@ -101,7 +101,12 @@ final class CoreIntakeService implements IntakeService {
             range: null,
           ));
         }
-        if (model.imports.any((a) => sameSource(a.source, source))) {
+        if (model.imports.any(
+          (a) =>
+              sameSource(a.source, source) &&
+              a.destination == artifact.destination &&
+              a.content == artifact.content,
+        )) {
           diagnostics.add((
             fixes: const <DiagnosticFix>[],
             severity: DiagnosticSeverity.info,
@@ -178,8 +183,14 @@ final class CoreIntakeService implements IntakeService {
     ImportArtifact artifact,
   ) {
     final source = artifact.source;
-    if (imports.any((a) => sameSource(a.source, source))) {
-      return (imports, null);
+    for (final (i, existing) in imports.indexed) {
+      if (sameSource(existing.source, source)) {
+        if (existing.destination == artifact.destination &&
+            existing.content == artifact.content) {
+          return (imports, null);
+        }
+        return ([...imports]..[i] = artifact, existing);
+      }
     }
     if (source is PinnedRepositoryFile) {
       for (final (i, existing) in imports.indexed) {

@@ -649,6 +649,11 @@ class _TrailViewState extends State<TrailView> {
           _pendingTaps.removeWhere((pendingId, _) => pendingId != id);
           _pendingTaps[id] = FocusManager.instance.primaryFocus;
         },
+        onPointerUp: (_) {
+          if (_pendingTaps.containsKey(id)) {
+            _pendingTaps[id] = FocusManager.instance.primaryFocus;
+          }
+        },
         onPointerCancel: (_) => _pendingTaps.remove(id),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -674,15 +679,24 @@ class _TrailViewState extends State<TrailView> {
                 ? null
                 : 'Activate to preview; use Return here or Enter to return',
             onTap: current || draft ? null : () => _preview(id, branch),
-            child: Semantics(
-              container: true,
-              label: title,
-              child: ExcludeSemantics(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 44),
-                  child: SizedBox(height: height, child: content),
+            child: Stack(
+              children: [
+                ExcludeSemantics(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 44),
+                    child: SizedBox(height: height, child: content),
+                  ),
                 ),
-              ),
+                // Flutter Web scales leaf text to its semantic bounds. Leave
+                // room for line-box rounding inside the full-size button.
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: height / 2,
+                  child: Semantics(container: true, label: title),
+                ),
+              ],
             ),
           ),
         ),
@@ -843,11 +857,22 @@ class _TrailViewState extends State<TrailView> {
             if (canReturn)
               TextButton(
                 onPressed: () => _return(id),
-                style: TextButton.styleFrom(
-                  foregroundColor: scheme.onSurface,
-                  textStyle: base,
-                  visualDensity: VisualDensity.compact,
-                ),
+                style:
+                    TextButton.styleFrom(
+                      foregroundColor: scheme.onSurface,
+                      overlayColor: Colors.transparent,
+                      visualDensity: VisualDensity.compact,
+                    ).copyWith(
+                      textStyle: WidgetStateProperty.resolveWith((states) {
+                        final active =
+                            states.contains(WidgetState.hovered) ||
+                            states.contains(WidgetState.focused) ||
+                            states.contains(WidgetState.pressed);
+                        return base.copyWith(
+                          decoration: active ? TextDecoration.underline : null,
+                        );
+                      }),
+                    ),
                 child: const Text('Return here ⏎'),
               ),
           ],

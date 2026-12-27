@@ -220,6 +220,50 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   });
 
+  testWidgets('a branch tap survives focus changing during the pointer press', (
+    tester,
+  ) async {
+    final session = (await tester.runAsync(_open))!;
+    addTearDown(() => tester.runAsync(session.close));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(13))));
+    await tester.runAsync(() => session.dispatch(const ReturnToTrail('1')));
+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(14))));
+    final first = FocusNode();
+    addTearDown(first.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              Focus(focusNode: first, child: const SizedBox()),
+              TrailView(state: session.state, onAction: (_) {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    first.requestFocus();
+    await tester.pumpAndSettle();
+    final alternative = find.bySemanticsLabel(
+      'Step 2, Model edit: Edited source, on another branch',
+    );
+    final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await pointer.addPointer(location: tester.getCenter(alternative));
+    await pointer.down(tester.getCenter(alternative));
+    first.unfocus();
+    await tester.pump();
+    await pointer.up();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+      find.bySemanticsLabel(
+        'Step 3, Model edit: Edited source, on another branch',
+      ),
+      findsOneWidget,
+    );
+    await pointer.removePointer();
+  });
+
   testWidgets('every actual sibling remains reachable on a wide fork', (
     tester,
   ) async {
@@ -545,7 +589,7 @@ void main() {
         });
       }
 
-      visit(tester.binding.rootPipelineOwner.semanticsOwner!.rootSemanticsNode!);
+      visit(step.owner!.rootSemanticsNode!);
       expect(hasScrollAction, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
       semantics.dispose();

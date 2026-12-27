@@ -451,7 +451,8 @@ async function exerciseTrailVisual() {
           while (p && p.scrollWidth <= p.clientWidth) p = p.parentElement;
           const r = e.getBoundingClientRect();
           const viewport = p?.getBoundingClientRect();
-          found = {scrollTop: p?.scrollTop, label: e.getAttribute('aria-label'),
+          found = {scrollTop: p?.scrollTop, scrollHeight: p?.scrollHeight,
+            clientHeight: p?.clientHeight, label: e.getAttribute('aria-label'),
             role: e.getAttribute('role'), nodeTop: r.top, nodeBottom: r.bottom,
             viewportTop: viewport?.top, viewportBottom: viewport?.bottom};
         }
@@ -460,6 +461,7 @@ async function exerciseTrailVisual() {
       return found;
     });
     assert.ok(accessible, 'Earlier step must expose a named accessible control');
+    console.log('Trail semantics geometry:', JSON.stringify(accessible));
     assert.equal(accessible.role, 'button');
     assert.equal(accessible.scrollTop, 0, 'Horizontal trail must not scroll vertically in semantics');
     assert.ok(accessible.nodeTop >= accessible.viewportTop &&

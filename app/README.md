@@ -171,7 +171,10 @@ source header's Edit as ISN opens a separate ordinary program; Back to trail
 re-parses its current draft and leaves it intact on error. Browser history and
 desktop application storage remember an opened trail for reload.
 
-Current limitations: directory or trail-structure edits are reported rather
-than imported. Coordinates that depend on model definitions cannot yet be
-exported as a trail file. Reading and image saves are not available from
-Share yet. Browser and visual acceptance remain unverified.
+Directory entries can select an existing version when its dependencies match
+the versions live at that step; inconsistent selections are rejected.
+Adding, deleting or reordering directory keys and edits to trail structure
+are reported rather than imported. Coordinates that depend on model
+definitions cannot yet be exported as a trail file. Reading and image
+saves are not available from Share yet. Browser and visual acceptance
+remain unverified.

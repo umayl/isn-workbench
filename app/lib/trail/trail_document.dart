@@ -249,6 +249,7 @@ Future<SharedTrail> readTrailDocument(
           canonical.text,
           reduced,
           respond,
+          onWarning: onWarning,
         );
       }
       if (result != null) {
@@ -263,6 +264,7 @@ Future<SharedTrail> readTrailDocument(
       canonical.text,
       text,
       respond,
+      onWarning: onWarning,
     );
     if (edited != null) return edited;
     final actualLines = text.split('\n');
@@ -333,8 +335,9 @@ Future<SharedTrail?> _applyVersionEdits(
   SharedTrail shared,
   String canonical,
   String actual,
-  CoreRespond respond,
-) async {
+  CoreRespond respond, {
+  void Function(TrailDocumentWarning warning)? onWarning,
+}) async {
   final plan = await _versionPlan(shared, respond);
   final versions = {for (final map in plan.versions.values) ...map.values};
   final before = await outlineOf(respond, 'trail', canonical);
@@ -477,8 +480,10 @@ Future<SharedTrail?> _applyVersionEdits(
     final edits = <_TextEdit>[];
     for (final stream in original.streams) {
       final version = mapping[stream.name];
-      if (version == null || (!directoryChanged && !changed.contains(version)))
+      if (version == null ||
+          (!directoryChanged && !changed.contains(version))) {
         continue;
+      }
       if (importedNames.contains(stream.name) ||
           model.inputs.containsKey(stream.name)) {
         throw TrailDocumentException(
@@ -513,7 +518,8 @@ Future<SharedTrail?> _applyVersionEdits(
     models[model.id] = next;
     editsByDocument['${model.study}:${model.id}'] = edits;
   }
-  if (!applied.containsAll(changed)) return null;
+  final liveVersions = {for (final row in newRows.values) ...row.values};
+  if (!applied.containsAll(changed.intersection(liveVersions))) return null;
 
   SourceRange mapRange(SourceRange range) {
     final edits = editsByDocument[range.document] ?? const <_TextEdit>[];
@@ -585,7 +591,7 @@ Future<SharedTrail?> _applyVersionEdits(
     }),
   );
   validateSharedGraph(shared.study, graph);
-  return (
+  final result = (
     scope: shared.scope,
     study: shared.study,
     graph: graph,
@@ -594,6 +600,20 @@ Future<SharedTrail?> _applyVersionEdits(
     alsoRead: shared.alsoRead,
     queries: shared.queries,
   );
+  for (final version in versions.difference(liveVersions)) {
+    final stream = found[version];
+    if (stream == null) continue;
+    final warning = (
+      message:
+          'Unused version $version will not be retained in the opened study.',
+      line: '\n'.allMatches(actual.substring(0, stream.span.start)).length + 1,
+    );
+    if (onWarning == null) {
+      throw TrailDocumentException(warning.message, line: warning.line);
+    }
+    onWarning(warning);
+  }
+  return result;
 }
 
 String _replace(String source, List<_TextEdit> edits) {

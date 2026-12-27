@@ -349,6 +349,91 @@ void main() {
     },
   );
 
+  test(
+    'directory can select a consistent recorded version at a step',
+    () async {
+      final core = await openNativeCore();
+      final respond = respondThrough(core);
+      TrailContext context(int revision, String value) {
+        final initial = initialContext('study');
+        return (
+          model: (
+            study: 'study',
+            id: revision,
+            source: '// keep comment\nx: $value\ny: x + 1\n',
+            inputs: const <String, String>{},
+            imports: const <ImportArtifact>[],
+          ),
+          view: initial.view,
+          coordinate: initial.coordinate,
+        );
+      }
+
+      final a = context(1, '1');
+      final b = context(2, '2');
+      final shared = (
+        scope: ShareScope.trail,
+        study: 'study',
+        graph: (
+          cursor: '2',
+          nodes: {
+            '1': _node('1', null, TrailKind.initial, a),
+            '2': _node('2', '1', TrailKind.modelEdit, b),
+          },
+        ),
+        active: b,
+        readingQuery: 'y',
+        alsoRead: const <String>[],
+        queries: const <String, String>{},
+      );
+      final result = await writeTrailDocument(
+        shared: shared,
+        draftSource: b.model.source,
+        respond: respond,
+      );
+      final edited = result.text.replaceFirst(
+        '[0_t]: { x: x_1, y: y_1 }',
+        '[0_t]: { x: x_2, y: y_2 }',
+      );
+      expect(edited, isNot(result.text));
+      final warnings = <TrailDocumentWarning>[];
+      final restored = await readTrailDocument(
+        edited,
+        respond,
+        onWarning: warnings.add,
+      );
+      expect(warnings.map((w) => w.message).join(' '), contains('x_1'));
+      expect(warnings.map((w) => w.message).join(' '), contains('y_1'));
+      expect(
+        restored.graph.nodes['1']!.context.model.source,
+        '// keep comment\nx: 2\ny: x + 1\n',
+      );
+      expect(restored.graph.nodes['2']!.context.model.source, b.model.source);
+      final inconsistent = result.text.replaceFirst(
+        '[0_t]: { x: x_1, y: y_1 }',
+        '[0_t]: { x: x_2, y: y_1 }',
+      );
+      await expectLater(
+        readTrailDocument(inconsistent, respond),
+        throwsA(isA<TrailDocumentException>()),
+      );
+      final missing = result.text.replaceFirst(
+        '[0_t]: { x: x_1, y: y_1 }',
+        '[0_t]: { x: x_99, y: y_1 }',
+      );
+      await expectLater(
+        readTrailDocument(missing, respond),
+        throwsA(
+          isA<TrailDocumentException>().having(
+            (e) => e.line,
+            'line',
+            isNotNull,
+          ),
+        ),
+      );
+    },
+  );
+
   test('the directory reflects reordering and deletion at each step', () async {
     final core = await openNativeCore();
     final respond = respondThrough(core);

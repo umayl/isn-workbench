@@ -34,6 +34,7 @@ import 'dot_field.dart';
 import 'orbit_glyph.dart';
 import 'source_workspace.dart';
 import 'tool_ports.dart';
+import 'trace_failure.dart';
 import 'workbench_controller.dart';
 import '../views/playback.dart';
 import '../views/registry.dart';
@@ -368,7 +369,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       if (mounted && ticket == _traceTicket) {
         setState(() {
           _traceResult = _emptyTrace;
-          _problem = 'Could not draw the view trace. $error';
+          _problem = traceFailureMessage(error);
         });
       }
     }

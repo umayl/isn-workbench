@@ -614,8 +614,12 @@ async function exerciseTrailVisual() {
   await sleep(500);
   await capture('trail-light-compact-return');
   await click('^Step 1, Start: Opened study, earlier step$');
+  await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 450, y: 30, button: 'none'});
+  await sleep(750);
+  await waitFor('^Return here:.*revision 1');
   await key('ArrowRight', 'ArrowRight', 39);
   await key('ArrowRight', 'ArrowRight', 39);
+  await waitFor('^Return here:.*revision 3');
   const lightAlternative = await waitFor('^Step 6, Model edit: Edited source, on another branch$');
   await touchAt(lightAlternative.x, lightAlternative.y);
   await waitFor('^Return here:.*Model edit · revision 6');

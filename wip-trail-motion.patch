@@ -1,5 +1,5 @@
 diff --git a/app/lib/trail/trail_view.dart b/app/lib/trail/trail_view.dart
-index 2d861ed..8c4517a 100644
+index 2d861ed..93bd0a0 100644
 --- a/app/lib/trail/trail_view.dart
 +++ b/app/lib/trail/trail_view.dart
 @@ -1,6 +1,8 @@
@@ -21,11 +21,12 @@ index 2d861ed..8c4517a 100644
    final _prefer = <TrailId, TrailId>{};
    TrailId? _anchor;
    final _keys = <TrailId, GlobalKey>{};
-@@ -121,12 +124,22 @@ class _TrailViewState extends State<TrailView> {
+@@ -121,12 +124,23 @@ class _TrailViewState extends State<TrailView> {
    final _scroll = ScrollController();
    final _trailTarget = GlobalKey();
    final _previewKey = GlobalKey();
 +  final _detailCardKey = GlobalKey();
++  final _detailActionKey = GlobalKey();
    final _link = LayerLink();
    final _portal = OverlayPortalController();
 +  late final AnimationController _detailMotion;
@@ -44,7 +45,7 @@ index 2d861ed..8c4517a 100644
  
    FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
    TrailGraph get _graph => widget.state.trail;
-@@ -139,18 +152,47 @@ class _TrailViewState extends State<TrailView> {
+@@ -139,18 +153,47 @@ class _TrailViewState extends State<TrailView> {
    bool get _hasDraft =>
        widget.state.draft.source != widget.state.displayed.model.source;
  
@@ -92,7 +93,7 @@ index 2d861ed..8c4517a 100644
      bool visible(({String from, String to})? preview) =>
          preview != null && preview.from != preview.to;
      if (!visible(old.scrubPreview) && visible(widget.scrubPreview)) {
-@@ -162,13 +204,15 @@ class _TrailViewState extends State<TrailView> {
+@@ -162,13 +205,15 @@ class _TrailViewState extends State<TrailView> {
          (_) => _reveal(graph.cursor),
        );
      }
@@ -112,7 +113,7 @@ index 2d861ed..8c4517a 100644
      }
      if (_focused != null &&
          _focused != _draftId &&
-@@ -176,15 +220,143 @@ class _TrailViewState extends State<TrailView> {
+@@ -176,15 +221,160 @@ class _TrailViewState extends State<TrailView> {
        _focused = graph.cursor;
      }
      if (_focused == _draftId && !_hasDraft) _focused = graph.cursor;
@@ -171,8 +172,18 @@ index 2d861ed..8c4517a 100644
 +        _detailTarget != null) {
 +      return;
 +    }
++    final delta = _detailDistanceChange(previous, event.position);
++    if (delta == null) return;
++    if (delta < -0.5) {
++      _retargetPointerDetail();
++    } else if (delta > 0.5) {
++      _retargetDetail(null);
++    }
++  }
++
++  double? _detailDistanceChange(Offset from, Offset to) {
 +    final render = _detailCardKey.currentContext?.findRenderObject();
-+    if (render is! RenderBox || !render.hasSize) return;
++    if (render is! RenderBox || !render.hasSize) return null;
 +    final rect = render.localToGlobal(Offset.zero) & render.size;
 +    double distance(Offset point) {
 +      final x = point.dx.clamp(rect.left, rect.right);
@@ -180,12 +191,20 @@ index 2d861ed..8c4517a 100644
 +      return (point - Offset(x, y)).distance;
 +    }
 +
-+    final delta = distance(event.position) - distance(previous);
-+    if (delta < -0.5) {
-+      _retargetPointerDetail();
-+    } else if (delta > 0.5) {
-+      _retargetDetail(null);
-+    }
++    return distance(to) - distance(from);
++  }
++
++  bool _headingForDetail(Offset from, Offset to) {
++    final delta = _detailDistanceChange(from, to);
++    if (delta == null || delta >= -0.5) return false;
++    final target =
++        _detailActionKey.currentContext?.findRenderObject() ??
++        _detailCardKey.currentContext?.findRenderObject();
++    if (target is! RenderBox || !target.hasSize) return false;
++    final center = target.localToGlobal(target.size.center(Offset.zero));
++    final move = to - from;
++    final toward = center - from;
++    return move.dx * toward.dx + move.dy * toward.dy > 0;
 +  }
 +
 +  void _transitThrough(TrailId id) {
@@ -201,8 +220,7 @@ index 2d861ed..8c4517a 100644
 +
 +  void _enterStop(TrailId id, PointerEnterEvent event) {
 +    if (_detailLeave?.isActive == true &&
-+        event.delta.dy < 0 &&
-+        event.delta.dy.abs() > event.delta.dx.abs()) {
++        _headingForDetail(event.position - event.delta, event.position)) {
 +      _transitThrough(id);
 +      return;
 +    }
@@ -256,7 +274,7 @@ index 2d861ed..8c4517a 100644
    /// The line through the cursor, or through a branch chosen with ↑/↓.
    List<TrailNode> get _line {
      final anchor = _anchor;
-@@ -222,6 +394,7 @@ class _TrailViewState extends State<TrailView> {
+@@ -222,6 +412,7 @@ class _TrailViewState extends State<TrailView> {
    void _focusOn(TrailId id) {
      setState(() => _focused = id);
      _reveal(id);
@@ -264,7 +282,7 @@ index 2d861ed..8c4517a 100644
    }
  
    void _reveal(TrailId id) {
-@@ -265,7 +438,11 @@ class _TrailViewState extends State<TrailView> {
+@@ -265,7 +456,11 @@ class _TrailViewState extends State<TrailView> {
        _anchor = _graph.isAncestor(node.id, _graph.cursor) ? null : node.id;
        _focused = node.id;
      });
@@ -277,7 +295,7 @@ index 2d861ed..8c4517a 100644
    }
  
    void _preview(TrailId id, TrailNode? branch) {
-@@ -334,7 +511,6 @@ class _TrailViewState extends State<TrailView> {
+@@ -334,7 +529,6 @@ class _TrailViewState extends State<TrailView> {
          .ceilToDouble();
      final headerHeight = math.max(44.0, lineHeight * 2);
      final baseline = (headerHeight - lineHeight * 2) / 2 + lineHeight * 1.5;
@@ -285,7 +303,7 @@ index 2d861ed..8c4517a 100644
      final children = <Widget>[];
      for (final (index, node) in line.indexed) {
        final place = _placeOf(node.id);
-@@ -465,10 +641,13 @@ class _TrailViewState extends State<TrailView> {
+@@ -465,10 +659,13 @@ class _TrailViewState extends State<TrailView> {
      return Focus(
        focusNode: _focus,
        onKeyEvent: _onKey,
@@ -303,7 +321,7 @@ index 2d861ed..8c4517a 100644
        child: Semantics(
          container: true,
          label: 'Trail, ${graph.nodes.length} steps',
-@@ -483,7 +662,7 @@ class _TrailViewState extends State<TrailView> {
+@@ -483,7 +680,7 @@ class _TrailViewState extends State<TrailView> {
                  controller: _portal,
                  // The detail floats above the line, so showing it never
                  // shifts the layout around the trail.
@@ -312,7 +330,7 @@ index 2d861ed..8c4517a 100644
                      ? const SizedBox.shrink()
                      : CompositedTransformFollower(
                          link: _link,
-@@ -513,8 +692,30 @@ class _TrailViewState extends State<TrailView> {
+@@ -513,8 +710,30 @@ class _TrailViewState extends State<TrailView> {
                                          MediaQuery.sizeOf(context).height,
                                    ),
                                  ),
@@ -345,7 +363,7 @@ index 2d861ed..8c4517a 100644
                                  ),
                                ),
                              ),
-@@ -583,9 +784,11 @@ class _TrailViewState extends State<TrailView> {
+@@ -583,9 +802,11 @@ class _TrailViewState extends State<TrailView> {
          ? scheme.onSurface
          : scheme.secondary;
      final key = _keys.putIfAbsent(id, GlobalKey.new);
@@ -360,7 +378,7 @@ index 2d861ed..8c4517a 100644
        style: base.copyWith(
          color: draft && widget.state.draft.diagnostics.isNotEmpty
              ? scheme.error
-@@ -594,16 +797,18 @@ class _TrailViewState extends State<TrailView> {
+@@ -594,16 +815,18 @@ class _TrailViewState extends State<TrailView> {
          decorationColor: scheme.onSurface,
          fontStyle: ahead ? FontStyle.italic : null,
        ),
@@ -381,7 +399,7 @@ index 2d861ed..8c4517a 100644
        builder: (context, amount, child) => CustomPaint(
          foregroundPainter: _CurrentRing(ink, amount),
          child: child,
-@@ -641,9 +846,24 @@ class _TrailViewState extends State<TrailView> {
+@@ -641,9 +864,24 @@ class _TrailViewState extends State<TrailView> {
      return MouseRegion(
        key: key,
        cursor: SystemMouseCursors.click,
@@ -391,7 +409,7 @@ index 2d861ed..8c4517a 100644
 +      onEnter: (event) => _enterStop(id, event),
 +      onHover: (event) {
 +        if (_transitId != id) return;
-+        if (event.delta.dy < 0 && event.delta.dy.abs() > event.delta.dx.abs()) {
++        if (_headingForDetail(event.position - event.delta, event.position)) {
 +          _transitThrough(id);
 +        } else {
 +          _transit?.cancel();
@@ -409,11 +427,19 @@ index 2d861ed..8c4517a 100644
        child: Listener(
          onPointerDown: (_) {
            _pendingTaps.removeWhere((pendingId, _) => pendingId != id);
+@@ -835,6 +1073,7 @@ class _TrailViewState extends State<TrailView> {
+             Text(what, style: base),
+             if (canReturn)
+               TextButton(
++                key: _detailActionKey,
+                 onPressed: () => _return(id),
+                 style: TextButton.styleFrom(
+                   foregroundColor: scheme.onSurface,
 diff --git a/app/test/trail/trail_view_test.dart b/app/test/trail/trail_view_test.dart
-index fb49312..ce86fe8 100644
+index fb49312..030efa2 100644
 --- a/app/test/trail/trail_view_test.dart
 +++ b/app/test/trail/trail_view_test.dart
-@@ -390,6 +390,130 @@ void main() {
+@@ -390,6 +390,175 @@ void main() {
      await tester.pumpWidget(const SizedBox.shrink());
    });
  
@@ -486,38 +512,83 @@ index fb49312..ce86fe8 100644
 +    await mouse.removePointer();
 +  });
 +
-+  testWidgets('a slow pointer can enter the card and return to a branch', (
-+    tester,
-+  ) async {
-+    final session = (await tester.runAsync(_open))!;
-+    addTearDown(() => tester.runAsync(session.close));
-+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(12))));
-+    await tester.runAsync(() => session.dispatch(const ReturnToTrail('1')));
-+    await tester.runAsync(() => session.dispatch(EditSource(heightModel(14))));
-+    final actions = <WorkbenchAction>[];
-+    await tester.pumpWidget(_Host(session, actions));
-+    await tester.pumpAndSettle();
-+    final branch = find.bySemanticsLabel(
-+      'Step 2, Model edit: Edited source, on another branch',
-+    );
-+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-+    final from = tester.getCenter(branch);
-+    await mouse.addPointer(location: from);
-+    await tester.pump();
-+    await tester.pump(const Duration(milliseconds: 180));
-+    final button = find.text('Return here ⏎');
-+    final to = tester.getCenter(button);
-+    for (var step = 1; step <= 20; step++) {
-+      await mouse.moveTo(Offset.lerp(from, to, step / 20)!);
-+      await tester.pump(const Duration(milliseconds: 120));
-+    }
-+    expect(find.textContaining('revision 2'), findsOneWidget);
-+    await mouse.down(to);
-+    await mouse.up();
-+    await tester.pump();
-+    expect((actions.single as ReturnToTrail).node, '2');
-+    await mouse.removePointer();
-+  });
++  for (final compact in [false, true]) {
++    testWidgets('a slow pointer reaches a branch card, compact=$compact', (
++      tester,
++    ) async {
++      if (compact) {
++        tester.view.physicalSize = const Size(453, 292);
++        tester.view.devicePixelRatio = 1;
++        addTearDown(tester.view.resetPhysicalSize);
++        addTearDown(tester.view.resetDevicePixelRatio);
++      }
++      final session = (await tester.runAsync(_open))!;
++      addTearDown(() => tester.runAsync(session.close));
++      if (compact) {
++        for (final height in [10, 12, 14, 16]) {
++          await tester.runAsync(
++            () => session.dispatch(EditSource(heightModel(height))),
++          );
++        }
++        await tester.runAsync(() => session.dispatch(const ReturnToTrail('3')));
++        await tester.runAsync(
++          () => session.dispatch(EditSource(heightModel(18))),
++        );
++      } else {
++        await tester.runAsync(
++          () => session.dispatch(EditSource(heightModel(12))),
++        );
++        await tester.runAsync(() => session.dispatch(const ReturnToTrail('1')));
++        await tester.runAsync(
++          () => session.dispatch(EditSource(heightModel(14))),
++        );
++      }
++      final actions = <WorkbenchAction>[];
++      await tester.pumpWidget(_Host(session, actions));
++      await tester.pumpAndSettle();
++      final branch = find.bySemanticsLabel(
++        'Step ${compact ? 4 : 2}, Model edit: Edited source, on another branch',
++      );
++      await tester.ensureVisible(branch);
++      await tester.pumpAndSettle();
++      if (compact) {
++        final scroller = tester.state<ScrollableState>(
++          find.ancestor(of: branch, matching: find.byType(Scrollable)).first,
++        );
++        final position = scroller.position;
++        position.jumpTo(
++          (position.pixels - (270 - tester.getCenter(branch).dx)).clamp(
++            position.minScrollExtent,
++            position.maxScrollExtent,
++          ),
++        );
++        await tester.pump();
++      }
++      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
++      final from = tester.getCenter(branch);
++      await mouse.addPointer(location: from);
++      await tester.pump();
++      await tester.pump(const Duration(milliseconds: 180));
++      final button = find.text('Return here ⏎');
++      final to = tester.getCenter(button);
++      if (compact) {
++        expect((from.dx - to.dx).abs(), greaterThan((from.dy - to.dy).abs()));
++      }
++      for (var step = 1; step <= 20; step++) {
++        await mouse.moveTo(Offset.lerp(from, to, step / 20)!);
++        await tester.pump(const Duration(milliseconds: 120));
++      }
++      expect(
++        find.textContaining('revision ${compact ? 4 : 2}'),
++        findsOneWidget,
++      );
++      await mouse.down(to);
++      await mouse.up();
++      await tester.pump();
++      expect((actions.single as ReturnToTrail).node, compact ? '4' : '2');
++      await mouse.removePointer();
++    });
++  }
 +
 +  testWidgets('reduced motion keeps hover provenance without animation', (
 +    tester,

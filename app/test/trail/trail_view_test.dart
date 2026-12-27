@@ -126,7 +126,7 @@ void main() {
     await tester.pumpWidget(_Host(session, [], reduceMotion: true));
     await tester.pumpAndSettle();
     final stop = find.bySemanticsLabel(
-      'Step 3, Model edit: Edited source, earlier step',
+      'Step 2, Model edit: Edited source, earlier step',
     );
     final bounds = tester.getRect(stop);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -135,7 +135,7 @@ void main() {
     await tester.pump();
     final card = find
         .ancestor(
-          of: find.textContaining('revision 3'),
+          of: find.textContaining('revision 2'),
           matching: find.byType(FadeTransition),
         )
         .first;

@@ -1327,9 +1327,10 @@ class _ScrubTraceState extends State<_ScrubTrace>
       excluding: widget.preview == null,
       child: Semantics(
         excludeSemantics: true,
-        label:
-            'Scrubbing from ${shown.from} to '
-            '${shown.to}, provisional, not a trail step',
+        label: widget.preview == null
+            ? null
+            : 'Scrubbing from ${shown.from} to '
+                  '${shown.to}, provisional, not a trail step',
         child: SizeTransition(
           axis: Axis.horizontal,
           axisAlignment: -1,

@@ -1,0 +1,242 @@
+diff --git a/app/lib/trail/trail_view.dart b/app/lib/trail/trail_view.dart
+index 5d41efa..215c0cd 100644
+--- a/app/lib/trail/trail_view.dart
++++ b/app/lib/trail/trail_view.dart
+@@ -136,12 +136,12 @@ class _TrailViewState extends State<TrailView>
+   TrailId? _hovered;
+   TrailId? _detailId;
+   Timer? _detailLeave;
+-  Timer? _transit;
+   TrailId? _transitId;
+   bool _hasFocus = false;
+   bool _detailHovered = false;
+   bool _preferFocusedDetail = false;
+   Offset? _pointerPosition;
++  int? _pointerDevice;
+ 
+   FocusNode get _focus => widget.focusNode ?? (_ownFocus ??= FocusNode());
+   TrailGraph get _graph => widget.state.trail;
+@@ -160,7 +160,7 @@ class _TrailViewState extends State<TrailView>
+   TrailId? get _detailTarget => _preferFocusedDetail && _hasFocus
+       ? _focused
+       : _pointerDetail ??
+-            (_detailLeave?.isActive == true
++            (_detailLeave?.isActive == true || _transitId != null
+                 ? null
+                 : (_hasFocus ? _focused : null));
+ 
+@@ -191,7 +191,7 @@ class _TrailViewState extends State<TrailView>
+   void didChangeDependencies() {
+     super.didChangeDependencies();
+     if (!_reduceMotion) return;
+-    _detailId = _detailTarget;
++    if (_transitId == null) _detailId = _detailTarget;
+     _detailMotion
+       ..stop()
+       ..value = _detailId == null ? 0 : 1;
+@@ -217,6 +217,7 @@ class _TrailViewState extends State<TrailView>
+       _pendingTaps.clear();
+       _focused = graph.cursor;
+       _anchor = null;
++      _transitId = null;
+       WidgetsBinding.instance.addPostFrameCallback((_) {
+         if (!mounted) return;
+         _reveal(graph.cursor);
+@@ -232,7 +233,8 @@ class _TrailViewState extends State<TrailView>
+     if (!cursorChanged) {
+       WidgetsBinding.instance.addPostFrameCallback((_) {
+         if (mounted &&
+-            (_detailTarget != null || _detailLeave?.isActive != true)) {
++            (_detailTarget != null ||
++                (_detailLeave?.isActive != true && _transitId == null))) {
+           _retargetDetail(_detailTarget);
+         }
+       });
+@@ -244,7 +246,6 @@ class _TrailViewState extends State<TrailView>
+     _ownFocus?.dispose();
+     _scroll.dispose();
+     _detailLeave?.cancel();
+-    _transit?.cancel();
+     GestureBinding.instance.pointerRouter.removeGlobalRoute(_trackPointer);
+     _detailProgress.dispose();
+     _detailMotion.dispose();
+@@ -259,12 +260,16 @@ class _TrailViewState extends State<TrailView>
+ 
+   void _setDetailHovered(bool hovered) {
+     if (_detailHovered == hovered) return;
+-    setState(() => _detailHovered = hovered);
++    setState(() {
++      _detailHovered = hovered;
++      if (hovered) _transitId = null;
++    });
+     _retargetPointerDetail();
+   }
+ 
+   void _retargetPointerDetail() {
+     _detailLeave?.cancel();
++    if (_transitId != null && !_detailHovered) return;
+     final target = _preferFocusedDetail && _hasFocus
+         ? _focused
+         : _pointerDetail;
+@@ -282,13 +287,41 @@ class _TrailViewState extends State<TrailView>
+   }
+ 
+   void _trackPointer(PointerEvent event) {
++    if (event is PointerRemovedEvent && event.device == _pointerDevice) {
++      _pointerDevice = null;
++      _pointerPosition = null;
++      if (_transitId != null) {
++        _transitId = null;
++        _setHovered(null);
++        _retargetPointerDetail();
++      }
++      return;
++    }
+     if (event is! PointerHoverEvent) return;
+     final previous = _pointerPosition;
++    _pointerDevice = event.device;
+     _pointerPosition = event.position;
+     if (_preferFocusedDetail && event.delta != Offset.zero) {
+       setState(() => _preferFocusedDetail = false);
+       _retargetPointerDetail();
+     }
++    if (_transitId != null &&
++        previous != null &&
++        event.delta.distance >= 1 &&
++        !_headingForDetail(previous, event.position)) {
++      final transit = _transitId!;
++      _transitId = null;
++      final render = _keys[transit]?.currentContext?.findRenderObject();
++      if (render is RenderBox &&
++          render.hasSize &&
++          (render.localToGlobal(Offset.zero) & render.size).contains(
++            event.position,
++          )) {
++        _setHovered(transit);
++      } else {
++        _retargetDetail(_hasFocus ? _focused : null);
++      }
++    }
+     if (previous == null ||
+         _detailLeave?.isActive != true ||
+         _pointerDetail != null) {
+@@ -331,22 +364,17 @@ class _TrailViewState extends State<TrailView>
+ 
+   void _transitThrough(TrailId id) {
+     _transitId = id;
+-    _transit?.cancel();
+-    _retargetPointerDetail();
+-    _transit = Timer(const Duration(milliseconds: 180), () {
+-      if (!mounted || _transitId != id) return;
+-      _transitId = null;
+-      _setHovered(id);
+-    });
++    _detailLeave?.cancel();
+   }
+ 
+   void _enterStop(TrailId id, PointerEnterEvent event) {
+-    if (_detailLeave?.isActive == true &&
++    if ((_transitId != null ||
++            _detailLeave?.isActive == true ||
++            (_hovered != null && _hovered != id)) &&
+         _headingForDetail(event.position - event.delta, event.position)) {
+       _transitThrough(id);
+       return;
+     }
+-    _transit?.cancel();
+     _transitId = null;
+     _setHovered(id);
+   }
+@@ -431,6 +459,7 @@ class _TrailViewState extends State<TrailView>
+     setState(() {
+       _focused = id;
+       _preferFocusedDetail = true;
++      _transitId = null;
+     });
+     _reveal(id);
+     _retargetDetail(id);
+@@ -477,6 +506,7 @@ class _TrailViewState extends State<TrailView>
+       _anchor = _graph.isAncestor(node.id, _graph.cursor) ? null : node.id;
+       _focused = node.id;
+       _preferFocusedDetail = true;
++      _transitId = null;
+     });
+     WidgetsBinding.instance.addPostFrameCallback((_) {
+       if (!mounted) return;
+@@ -889,18 +919,20 @@ class _TrailViewState extends State<TrailView>
+       onEnter: (event) => _enterStop(id, event),
+       onHover: (event) {
+         if (_transitId != id) return;
+-        if (_headingForDetail(event.position - event.delta, event.position)) {
+-          _transitThrough(id);
+-        } else {
+-          _transit?.cancel();
++        if (event.delta.distance >= 1 &&
++            !_headingForDetail(event.position - event.delta, event.position)) {
+           _transitId = null;
+           _setHovered(id);
+         }
+       },
+-      onExit: (_) {
++      onExit: (event) {
+         if (_transitId == id) {
+-          _transit?.cancel();
+-          _transitId = null;
++          _setHovered(_hovered == id ? null : _hovered);
++          return;
++        }
++        if (_hovered == id &&
++            _headingForDetail(event.position - event.delta, event.position)) {
++          _transitThrough(id);
+         }
+         _setHovered(_hovered == id ? null : _hovered);
+       },
+diff --git a/app/test/trail/trail_view_test.dart b/app/test/trail/trail_view_test.dart
+index 609447d..49a5fb1 100644
+--- a/app/test/trail/trail_view_test.dart
++++ b/app/test/trail/trail_view_test.dart
+@@ -532,14 +532,15 @@ void main() {
+     await mouse.removePointer();
+   });
+ 
+-  for (final (compact, focused) in [
+-    (false, false),
+-    (false, true),
+-    (true, false),
+-    (true, true),
++  for (final (compact, focused, reduced) in [
++    (false, false, false),
++    (false, true, false),
++    (true, false, false),
++    (true, true, false),
++    (true, true, true),
+   ]) {
+     testWidgets(
+-      'a slow pointer reaches a branch card, compact=$compact focused=$focused',
++      'a slow pointer reaches a branch card, compact=$compact focused=$focused reduced=$reduced',
+       (tester) async {
+         if (compact) {
+           tester.view.physicalSize = const Size(453, 292);
+@@ -573,7 +574,7 @@ void main() {
+           );
+         }
+         final actions = <WorkbenchAction>[];
+-        await tester.pumpWidget(_Host(session, actions));
++        await tester.pumpWidget(_Host(session, actions, reduceMotion: reduced));
+         await tester.pumpAndSettle();
+         if (focused) {
+           await _key(tester, LogicalKeyboardKey.tab);
+@@ -617,6 +618,13 @@ void main() {
+         for (var step = 1; step <= 20; step++) {
+           await mouse.moveTo(Offset.lerp(from, to, step / 20)!);
+           await tester.pump(const Duration(milliseconds: 120));
++          if (step == 5 || step == 10 || step == 14) {
++            await tester.pump(const Duration(seconds: 1));
++            expect(
++              find.textContaining('revision ${compact ? 4 : 2}'),
++              findsOneWidget,
++            );
++          }
+         }
+         expect(
+           find.textContaining('revision ${compact ? 4 : 2}'),

@@ -285,13 +285,12 @@ Future<SharedTrail> readTrailDocument(
 
 typedef _TextEdit = ({int start, int end, String replacement});
 
-Map<int, Map<String, String>> _directoryRows(
-  String document,
-  OutlineStream directory,
-) {
+({Map<int, Map<String, String>> rows, List<TrailDocumentWarning> warnings})
+_directoryRows(String document, OutlineStream directory) {
   final text = document.substring(directory.span.start, directory.span.end);
   final lines = text.split('\n');
   final result = <int, Map<String, String>>{};
+  final warnings = <TrailDocumentWarning>[];
   final row = RegExp(r'^\s*\[(\d+)_t\]\s*:\s*\{\s*(.*?)\s*\}\s*,?\s*$');
   final pair = RegExp(
     r'^([\p{L}_][\p{L}\p{N}_]*)\s*:\s*([\p{L}_][\p{L}\p{N}_]*)$',
@@ -308,14 +307,23 @@ Map<int, Map<String, String>> _directoryRows(
     }
     final step = int.parse(match[1]!);
     final values = <String, String>{};
+    final seen = <String>{};
     if (match[2]!.trim().isNotEmpty) {
       for (final part in match[2]!.split(',')) {
         final entry = pair.firstMatch(part.trim());
-        if (entry == null || values.containsKey(entry[1])) {
+        if (entry == null || !seen.add(entry[1]!)) {
           throw TrailDocumentException(
             'Invalid directory key or version.',
             line: line,
           );
+        }
+        if (entry[1] == entry[2]) {
+          warnings.add((
+            message:
+                'Directory key ${entry[1]} has no stored version and is omitted.',
+            line: line,
+          ));
+          continue;
         }
         values[entry[1]!] = entry[2]!;
       }
@@ -328,7 +336,7 @@ Map<int, Map<String, String>> _directoryRows(
     }
     result[step] = values;
   }
-  return result;
+  return (rows: result, warnings: warnings);
 }
 
 Future<SharedTrail?> _applyVersionEdits(
@@ -347,8 +355,9 @@ Future<SharedTrail?> _applyVersionEdits(
   final oldDirectory = expected['defs'];
   final newDirectory = found['defs'];
   if (oldDirectory == null || newDirectory == null) return null;
-  final oldRows = _directoryRows(canonical, oldDirectory);
-  final newRows = _directoryRows(actual, newDirectory);
+  final oldRows = _directoryRows(canonical, oldDirectory).rows;
+  final parsedDirectory = _directoryRows(actual, newDirectory);
+  final newRows = parsedDirectory.rows;
   final desiredByRevision = <int, Map<String, String>>{};
   final ids = shared.graph.nodes.keys.toList();
   if (newRows.length != ids.length) {
@@ -362,9 +371,10 @@ Future<SharedTrail?> _applyVersionEdits(
     if (previous == null || desired == null) {
       throw TrailDocumentException('Directory step $i is missing.');
     }
-    if (previous.keys.join('\u0000') != desired.keys.join('\u0000')) {
+    if (previous.keys.where(desired.containsKey).join('\u0000') !=
+        desired.keys.join('\u0000')) {
       throw TrailDocumentException(
-        'Adding, deleting or reordering directory keys is not supported.',
+        'Adding or reordering directory keys is not supported.',
         line:
             '\n'
                 .allMatches(actual.substring(0, newDirectory.span.start))
@@ -397,7 +407,8 @@ Future<SharedTrail?> _applyVersionEdits(
     final revision = shared.graph.nodes[ids[i]]!.context.model.id;
     final previousRow = desiredByRevision[revision];
     if (previousRow != null &&
-        previousRow.entries.any((e) => desired[e.key] != e.value)) {
+        (previousRow.length != desired.length ||
+            previousRow.entries.any((e) => desired[e.key] != e.value))) {
       throw TrailDocumentException(
         'Steps sharing revision $revision must select the same versions.',
       );
@@ -480,8 +491,21 @@ Future<SharedTrail?> _applyVersionEdits(
     final edits = <_TextEdit>[];
     for (final stream in original.streams) {
       final version = mapping[stream.name];
-      if (version == null ||
-          (!directoryChanged && !changed.contains(version))) {
+      if (version == null) {
+        if (importedNames.contains(stream.name) ||
+            model.inputs.containsKey(stream.name)) {
+          throw TrailDocumentException(
+            'Cannot remove ${stream.name}: it also belongs to a pinned import or binding.',
+          );
+        }
+        edits.add((
+          start: stream.span.start,
+          end: stream.span.end,
+          replacement: '',
+        ));
+        continue;
+      }
+      if (!directoryChanged && !changed.contains(version)) {
         continue;
       }
       if (importedNames.contains(stream.name) ||
@@ -496,6 +520,13 @@ Future<SharedTrail?> _applyVersionEdits(
         replacement: _unpin(definitions[version]!, mapping, versions),
       ));
       if (changed.contains(version)) applied.add(version);
+    }
+    for (final entry in originalMapping.entries) {
+      if (!mapping.containsKey(entry.key) && !ownNames.contains(entry.key)) {
+        throw TrailDocumentException(
+          'Cannot remove ${entry.key}: it belongs to a pinned import or binding.',
+        );
+      }
     }
     for (final entry in mapping.entries) {
       if ((changed.contains(entry.value) ||
@@ -600,14 +631,17 @@ Future<SharedTrail?> _applyVersionEdits(
     alsoRead: shared.alsoRead,
     queries: shared.queries,
   );
+  final warnings = <TrailDocumentWarning>[...parsedDirectory.warnings];
   for (final version in versions.difference(liveVersions)) {
     final stream = found[version];
     if (stream == null) continue;
-    final warning = (
+    warnings.add((
       message:
           'Unused version $version will not be retained in the opened study.',
       line: '\n'.allMatches(actual.substring(0, stream.span.start)).length + 1,
-    );
+    ));
+  }
+  for (final warning in warnings) {
     if (onWarning == null) {
       throw TrailDocumentException(warning.message, line: warning.line);
     }

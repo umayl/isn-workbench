@@ -135,6 +135,14 @@ void main() {
         throwsA(isA<TrailDocumentException>()),
       );
       await expectLater(
+        readTrailDocument(
+          result.text.replaceFirst('g: g_1', 'g: g'),
+          respond,
+          onWarning: (_) {},
+        ),
+        throwsA(isA<TrailDocumentException>()),
+      );
+      await expectLater(
         readTrailDocument(result.text.replaceFirst('g_1: 10\n\n', ''), respond),
         throwsA(
           isA<TrailDocumentException>().having(
@@ -433,6 +441,61 @@ void main() {
       );
     },
   );
+
+  test('directory gaps warn for keys without a stored version', () async {
+    final core = await openNativeCore();
+    final respond = respondThrough(core);
+    final base = initialContext('study');
+    final context = (
+      model: (
+        study: 'study',
+        id: 1,
+        source: '// source\nx: 1\ny: 2\n',
+        inputs: const <String, String>{},
+        imports: const <ImportArtifact>[],
+      ),
+      view: base.view,
+      coordinate: base.coordinate,
+    );
+    final shared = (
+      scope: ShareScope.trail,
+      study: 'study',
+      graph: (
+        cursor: '1',
+        nodes: {'1': _node('1', null, TrailKind.initial, context)},
+      ),
+      active: context,
+      readingQuery: 'y',
+      alsoRead: const <String>[],
+      queries: const <String, String>{},
+    );
+    final document = await writeTrailDocument(
+      shared: shared,
+      draftSource: context.model.source,
+      respond: respond,
+    );
+    final edited = document.text.replaceFirst(
+      '[0_t]: { x: x_1, y: y_1 }',
+      '[0_t]: { x: x, y: y_1 }',
+    );
+    expect(edited, isNot(document.text));
+    final warnings = <TrailDocumentWarning>[];
+    final restored = await readTrailDocument(
+      edited,
+      respond,
+      onWarning: warnings.add,
+    );
+    expect(restored.active.model.source, '// source\n\ny: 2\n');
+    expect(
+      warnings.map((w) => w.message).join(' '),
+      contains('key x has no stored version'),
+    );
+    expect(warnings.every((w) => w.line > 0), isTrue);
+    await expectLater(
+      readTrailDocument(edited, respond),
+      throwsA(isA<TrailDocumentException>()),
+    );
+  });
 
   test('the directory reflects reordering and deletion at each step', () async {
     final core = await openNativeCore();

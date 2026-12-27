@@ -2,6 +2,15 @@ diff --git a/app/lib/trail/trail_view.dart b/app/lib/trail/trail_view.dart
 index 5d41efa..3039f72 100644
 --- a/app/lib/trail/trail_view.dart
 +++ b/app/lib/trail/trail_view.dart
+@@ -2,7 +2,7 @@
+ import 'dart:math' as math;
+ 
+ import 'package:flutter/foundation.dart' show listEquals;
+-import 'package:flutter/gestures.dart' show GestureBinding;
++import 'package:flutter/gestures.dart' show GestureBinding, PointerRemovedEvent;
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ 
 @@ -136,12 +136,13 @@ class _TrailViewState extends State<TrailView>
    TrailId? _hovered;
    TrailId? _detailId;

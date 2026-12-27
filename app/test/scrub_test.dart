@@ -372,4 +372,41 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('short enlarged layout retains canvas and reading', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(453, 292);
+    tester.view.devicePixelRatio = 1;
+    tester.binding.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(
+      tester.binding.platformDispatcher.clearTextScaleFactorTestValue,
+    );
+    await tester.runAsync(
+      () => tester.pumpWidget(
+        WorkbenchApp(
+          module: _nativeModule(),
+          trail: PersistentTrailStore(MemoryTrailStorage()),
+        ),
+      ),
+    );
+    await _pumpUntil(
+      tester,
+      () => find.byType(OrbitReadingButton).evaluate().isNotEmpty,
+    );
+    expect(
+      tester.getSize(find.byType(OrbitInstrument)).height,
+      greaterThan(48),
+    );
+    await tester.ensureVisible(find.byType(OrbitReadingButton));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('height  0.30625', findRichText: true).hitTestable(),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

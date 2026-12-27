@@ -461,7 +461,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                           sourceGap -
                           rightMargin -
                           sourceWidth;
-                      return Padding(
+                      final content = Padding(
                         padding: EdgeInsets.fromLTRB(
                           canvasLeft,
                           side ? 20 * scale : 10,
@@ -547,6 +547,12 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
                               ),
                           ],
                         ),
+                      );
+                      final minimumHeight = MediaQuery.textScalerOf(context)
+                          .scale(kMinInteractiveDimension * 6);
+                      if (box.maxHeight >= minimumHeight) return content;
+                      return SingleChildScrollView(
+                        child: SizedBox(height: minimumHeight, child: content),
                       );
                     },
                   ),
@@ -699,8 +705,12 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           theme.number('regions.coordinate.size') *
           (stageScale ?? 1) *
           preferenceScale;
+      final textScale = MediaQuery.textScalerOf(context).scale(1);
       final digit = math
-          .min(target, math.min(box.maxWidth * 0.38, box.maxHeight * 0.3))
+          .min(
+            target,
+            math.min(box.maxWidth * 0.38, box.maxHeight * 0.3) / textScale,
+          )
           .clamp(34.0, 480.0);
       final weight = theme.number('regions.coordinate.weight');
       final compact =

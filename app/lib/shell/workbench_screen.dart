@@ -322,6 +322,61 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     } else {
       player.toggle();
     }
+  void _scrubGesture(double coordinate, ScrubPhase phase) {
+    if (phase == ScrubPhase.start) {
+      _stop();
+      _dragging = true;
+    } else if (phase == ScrubPhase.end) {
+      setState(() {
+        _dragging = false;
+        _announced = _stepOf(_state?.frame?.request.context.coordinate);
+      });
+    }
+    final step = (coordinate * 100).round().clamp(0, _lastStep);
+    _updateTrailScrub(coordinateAt(step), phase);
+    _scrub(step, phase);
+  }
+
+  void _updateTrailScrub(AxisCoordinate coordinate, ScrubPhase phase) {
+    if (!mounted) return;
+    switch (phase) {
+      case ScrubPhase.start:
+        final from = _state?.frame?.request.context.coordinate.display;
+        setState(() {
+          _trailScrubPreview = from == null
+              ? null
+              : (from: from, to: coordinate.display);
+        });
+      case ScrubPhase.move:
+        final preview = _trailScrubPreview;
+        if (preview != null && preview.to != coordinate.display) {
+          setState(() {
+            _trailScrubPreview = (from: preview.from, to: coordinate.display);
+          });
+        }
+      case ScrubPhase.end:
+        if (_trailScrubPreview != null) {
+          setState(() => _trailScrubPreview = null);
+        }
+      case ScrubPhase.keyboard:
+        break;
+    }
+  }
+
+  void _adjustCoordinate(CoordinateAdjustment adjustment) {
+    _stop();
+    final current = _stepOf(_state?.selected);
+    final next = switch (adjustment) {
+      CoordinateAdjustment.decrease => current - 1,
+      CoordinateAdjustment.increase => current + 1,
+      CoordinateAdjustment.pageDown => current - 30,
+      CoordinateAdjustment.pageUp => current + 30,
+      CoordinateAdjustment.first => 0,
+      CoordinateAdjustment.last => _lastStep,
+    };
+    _scrub(next, ScrubPhase.keyboard);
+  }
+
   }
 
   Future<ReadFrame> _readThumbnail(TrailContext context) async {

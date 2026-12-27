@@ -1163,3 +1163,48 @@ Rect _guideLabelRect({
   }
 }
         final placedLabels = <Rect>[];
+    if (scrubStart != null &&
+        scrubCurrent != null &&
+        paths.isNotEmpty &&
+        paths.first.length == coordinates.length) {
+      final lo = math.min(scrubStart!, scrubCurrent!);
+      final hi = math.max(scrubStart!, scrubCurrent!);
+      final path = Path();
+      var connected = false;
+      for (var i = 0; i + 1 < coordinates.length; i++) {
+        final a = coordinates[i].number;
+        final b = coordinates[i + 1].number;
+        final first = paths.first[i];
+        final second = paths.first[i + 1];
+        if (a == null ||
+            b == null ||
+            b <= a ||
+            first == null ||
+            second == null) {
+          connected = false;
+          continue;
+        }
+        final start = math.max(a, lo), end = math.min(b, hi);
+        if (start > end) {
+          connected = false;
+          continue;
+        }
+        final p = camera.point(first), q = camera.point(second);
+        if (p == null || q == null) {
+          connected = false;
+          continue;
+        }
+        final from = Offset.lerp(p, q, (start - a) / (b - a))!;
+        final to = Offset.lerp(p, q, (end - a) / (b - a))!;
+        if (!connected) path.moveTo(from.dx, from.dy);
+        path.lineTo(to.dx, to.dy);
+        connected = true;
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = palette.ink
+          ..strokeWidth = palette.hairline * 2
+          ..style = PaintingStyle.stroke,
+      );
+    }

@@ -540,9 +540,9 @@ seen(position) {
   await capture('compact-200-percent');
   for (let i = 0; i < 5; i++) {
     const visible = await evalPage(semanticRect, reading);
-    if (visible && visible.y >= 0 && visible.y <= 292) break;
+    if (visible && visible.y >= 48 && visible.y <= 212) break;
     await tab.send('Input.dispatchMouseEvent', {
-      type: 'mouseWheel', x: 16, y: 200, deltaX: 0, deltaY: 100,
+      type: 'mouseWheel', x: 100, y: 200, deltaX: 0, deltaY: 100,
     });
     await sleep(250);
   }

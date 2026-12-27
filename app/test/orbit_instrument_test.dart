@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/canvas/falling_ball.dart';
 import 'package:isn_workbench/canvas/orbit_instrument.dart';
@@ -224,6 +225,8 @@ mask() { [⇒] : signal(), }
       diagnostics: <StudyDiagnostic>[],
     );
     var inspections = 0;
+    var gapInspections = 0;
+    var openedSource = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -252,6 +255,11 @@ mask() { [⇒] : signal(), }
             ],
             staleMarks: const {},
             onInspect: () => inspections++,
+            onInspectGuide: (stream) {
+              expect(stream, 'mask');
+              gapInspections++;
+            },
+            onOpenSource: () => openedSource++,
             onViews: (_, _) {},
             onPlayback: () {},
             onScrub: (_) {},
@@ -265,8 +273,31 @@ mask() { [⇒] : signal(), }
       find.bySemanticsLabel(RegExp('supported authored scopes, lines 2')),
       findsOneWidget,
     );
-    await tester.tap(find.byType(TextButton));
+    await tester.tap(find.byType(TextButton).first);
     expect(inspections, 1);
+    await tester.tap(find.text('mask  no value'));
+    await tester.pump();
+    expect(gapInspections, 1);
+    expect(find.text('mask has no value here'), findsOneWidget);
+    expect(find.text('Coordinate 1'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('mask has no value here'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(find.text('mask has no value here'), findsOneWidget);
+    await tester.tap(find.text('Show source'));
+    await tester.pump();
+    expect(openedSource, 1);
+    expect(gapInspections, 2);
+    await tester.tap(find.text('mask  no value'));
+    await tester.pump();
+    expect(find.text('mask has no value here'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(find.text('mask has no value here'), findsOneWidget);
 
     tester.view.physicalSize = const Size(1000, 700);
     tester.view.devicePixelRatio = 1;
@@ -313,7 +344,8 @@ mask() { [⇒] : signal(), }
         ),
       ),
     );
-    final noteBounds = tester.getRect(find.byType(TextButton));
+    expect(find.text('mask has no value here'), findsNothing);
+    final noteBounds = tester.getRect(find.byType(TextButton).first);
     expect(noteBounds.left, lessThan(800));
     expect(noteBounds.right, lessThanOrEqualTo(1000));
     semantics.dispose();

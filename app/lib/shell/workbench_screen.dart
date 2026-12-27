@@ -945,6 +945,9 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
           InspectReading('Inspected ${_siteStudy?.readingQuery ?? 'height'}'),
         ),
       ),
+      onInspectGuide: (stream) =>
+          unawaited(_send(InspectReading('Inspected $stream gap'))),
+      onOpenSource: _showSource,
       onViews: _viewMenu,
       onPlayback: _playback,
       onScrub: (fraction) {

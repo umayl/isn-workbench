@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../contracts/workbench.dart';
 import '../orbit_theme.dart';
+import 'gap_slip.dart';
 import 'scope_arc.dart';
 
 class OrbitInstrument extends StatefulWidget {
@@ -26,6 +27,8 @@ class OrbitInstrument extends StatefulWidget {
     required this.onViews,
     required this.onPlayback,
     required this.onScrub,
+    this.onInspectGuide,
+    this.onOpenSource,
   });
 
   final OrbitTheme palette;
@@ -42,6 +45,8 @@ class OrbitInstrument extends StatefulWidget {
   final void Function(BuildContext, Offset?) onViews;
   final VoidCallback onPlayback;
   final ValueChanged<double> onScrub;
+  final ValueChanged<String>? onInspectGuide;
+  final VoidCallback? onOpenSource;
 
   @override
   State<OrbitInstrument> createState() => _OrbitInstrumentState();
@@ -49,11 +54,16 @@ class OrbitInstrument extends StatefulWidget {
 
 class _OrbitInstrumentState extends State<OrbitInstrument> {
   final _focus = FocusNode(debugLabel: 'Canvas');
+  final _gapButtonFocus = FocusNode(debugLabel: 'Inspect gap');
+  final _gapFocus = FocusNode(debugLabel: 'Gap details');
   double _zoom = 1;
+  bool _gapOpen = false;
 
   @override
   void dispose() {
     _focus.dispose();
+    _gapButtonFocus.dispose();
+    _gapFocus.dispose();
     super.dispose();
   }
 
@@ -63,16 +73,35 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
     if (oldWidget.frame?.request.context.view.id !=
         widget.frame?.request.context.view.id) {
       _zoom = 1;
+      _gapOpen = false;
+    }
+    if (widget.frame?.readings[widget.guideReading]?.kind != ReadingKind.gap ||
+        oldWidget.frame?.request.context.model.id !=
+            widget.frame?.request.context.model.id ||
+        oldWidget.guideReading != widget.guideReading) {
+      _gapOpen = false;
     }
   }
 
   void _zoomBy(double factor) =>
       setState(() => _zoom = (_zoom * factor).clamp(1, 8));
 
+  void _openGap() {
+    if (!_gapOpen) widget.onInspectGuide?.call(widget.guideReading!);
+    setState(() => _gapOpen = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _gapOpen) _gapFocus.requestFocus();
+    });
+  }
+
+  void _closeGap({bool restoreFocus = true}) {
+    setState(() => _gapOpen = false);
+    if (restoreFocus) _gapButtonFocus.requestFocus();
+  }
+
   @override
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
-      const SingleActivator(LogicalKeyboardKey.space): widget.onPlayback,
       const SingleActivator(LogicalKeyboardKey.contextMenu): () =>
           widget.onViews(context, null),
       const SingleActivator(LogicalKeyboardKey.f10, shift: true): () =>
@@ -86,10 +115,23 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
       const SingleActivator(LogicalKeyboardKey.minus): () => _zoomBy(0.8),
       const SingleActivator(LogicalKeyboardKey.numpadSubtract): () =>
           _zoomBy(0.8),
-      const SingleActivator(LogicalKeyboardKey.enter): widget.onInspect,
+      if (_gapOpen) const SingleActivator(LogicalKeyboardKey.escape): _closeGap,
     },
     child: Focus(
       focusNode: _focus,
+      onKeyEvent: (_, event) {
+        if (_focus.hasPrimaryFocus && event is KeyDownEvent) {
+          if (event.logicalKey == LogicalKeyboardKey.enter) {
+            widget.onInspect();
+            return KeyEventResult.handled;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.space) {
+            widget.onPlayback();
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
+      },
       onFocusChange: (_) => setState(() {}),
       child: LayoutBuilder(
         builder: (context, box) {
@@ -354,21 +396,88 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                         ),
                         top: (guide.dy + 8).clamp(
                           4.0,
-                          math.max(4.0, size.height - 24),
+                          math.max(
+                            4.0,
+                            size.height -
+                                (secondary.kind == ReadingKind.gap ? 44 : 24),
+                          ),
                         ),
-                        child: IgnorePointer(
-                          child: Text(
-                            '${widget.guideReading}  ${secondary.kind == ReadingKind.gap ? 'no value' : secondary.display}',
-                            style: TextStyle(
-                              fontFamily: widget.palette.notationFont,
-                              fontSize: 11,
-                              color: secondary.kind == ReadingKind.gap
-                                  ? widget.palette.gap
-                                  : widget.palette.secondary,
+                        child: secondary.kind == ReadingKind.gap
+                            ? TextButton(
+                                focusNode: _gapButtonFocus,
+                                onPressed: _openGap,
+                                style: TextButton.styleFrom(
+                                  padding: EdgeInsets.zero,
+                                  minimumSize: const Size(44, 44),
+                                  alignment: Alignment.topLeft,
+                                ),
+                                child: Semantics(
+                                  label:
+                                      'Inspect ${widget.guideReading} gap at '
+                                      '${frame!.request.context.coordinate.display}',
+                                  excludeSemantics: true,
+                                  child: Text(
+                                    '${widget.guideReading}  no value',
+                                    style: TextStyle(
+                                      fontFamily: widget.palette.notationFont,
+                                      fontSize: 11,
+                                      color: widget.palette.gap,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : IgnorePointer(
+                                child: Text(
+                                  '${widget.guideReading}  ${secondary.display}',
+                                  style: TextStyle(
+                                    fontFamily: widget.palette.notationFont,
+                                    fontSize: 11,
+                                    color: widget.palette.secondary,
+                                  ),
+                                ),
+                              ),
+                      ),
+                  if (_gapOpen &&
+                      guide != null &&
+                      widget.guideReading != null &&
+                      frame?.readings[widget.guideReading]?.kind ==
+                          ReadingKind.gap &&
+                      size.width > 24 &&
+                      size.height > 24)
+                    Positioned(
+                      left: (guide.dx - 240).clamp(
+                        8.0,
+                        math.max(8.0, size.width - 368),
+                      ),
+                      top: (guide.dy + 42).clamp(
+                        8.0,
+                        math.max(8.0, size.height - 160),
+                      ),
+                      width: math.min(360, size.width - 16),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: math.max(0, size.height - 16),
+                        ),
+                        child: SingleChildScrollView(
+                          child: Focus(
+                            focusNode: _gapFocus,
+                            child: GapSlip(
+                              palette: widget.palette,
+                              stream: widget.guideReading!,
+                              coordinate:
+                                  frame!.request.context.coordinate.display,
+                              onClose: _closeGap,
+                              onOpenSource: widget.onOpenSource == null
+                                  ? null
+                                  : () {
+                                      _closeGap(restoreFocus: false);
+                                      widget.onOpenSource!();
+                                    },
                             ),
                           ),
                         ),
                       ),
+                    ),
                   Positioned(
                     right: 2,
                     bottom: 0,

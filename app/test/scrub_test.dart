@@ -58,6 +58,50 @@ Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
 }
 
 void main() {
+  testWidgets('compact header aligns chrome and keeps view action reachable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(
+      () => tester.pumpWidget(
+        WorkbenchApp(
+          module: _nativeModule(),
+          trail: PersistentTrailStore(MemoryTrailStorage()),
+        ),
+      ),
+    );
+    await _pumpUntil(
+      tester,
+      () => find.byType(OrbitInstrument).evaluate().isNotEmpty,
+    );
+
+    final study = find.text('Falling ball ▾');
+    final axis = find.text('time, t, in seconds', findRichText: true);
+    final viewLabel = find.text('View:');
+    final viewButton = find.ancestor(
+      of: viewLabel,
+      matching: find.byType(TextButton),
+    );
+    expect(
+      tester.getRect(study).left - tester.getRect(axis).left,
+      closeTo(4, 0.1),
+    );
+    expect(
+      tester.getRect(viewLabel).left - tester.getRect(axis).right,
+      closeTo(8, 0.1),
+    );
+    expect(tester.getSize(viewButton).height, greaterThanOrEqualTo(48));
+    await tester.tap(viewButton);
+    await tester.pumpAndSettle();
+    expect(find.text('Draw this differently'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Settings shortcuts work before and after focusing source', (
     tester,
   ) async {

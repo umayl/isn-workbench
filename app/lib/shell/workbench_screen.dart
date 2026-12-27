@@ -699,6 +699,9 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
   }
 
   Widget _chrome(bool compact, WorkbenchState? inlineView) {
+    final chromeButtonStyle = TextButton.styleFrom(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+    );
     final study = MenuAnchor(
       childFocusNode: _studyControl,
       menuChildren: [
@@ -712,11 +715,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
       ],
       builder: (context, menu, child) => TextButton(
         focusNode: _studyControl,
-        style: inlineView == null
-            ? null
-            : TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-              ),
+        style: chromeButtonStyle,
         onPressed: menu.isOpen ? menu.close : menu.open,
         child: Semantics(
           label: 'Study: ${_siteStudy?.title ?? 'Falling ball'}',
@@ -730,11 +729,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
     );
     final settings = TextButton(
       onPressed: _settings,
-      style: inlineView == null
-          ? null
-          : TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-            ),
+      style: chromeButtonStyle,
       child: const Text('Settings'),
     );
     if (inlineView != null) {
@@ -946,11 +941,15 @@ class _WorkbenchScreenState extends State<WorkbenchScreen>
               child: compact
                   ? Wrap(
                       crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: MediaQuery.textScalerOf(context).scale(4),
                       children: [
                         axisLabel,
                         TextButton(
                           key: _viewAnchor,
                           onPressed: () => _viewMenu(context, null),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                          ),
                           child: _viewButtonLabel(state.displayed.view.label),
                         ),
                       ],

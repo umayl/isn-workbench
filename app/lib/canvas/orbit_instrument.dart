@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../contracts/workbench.dart';
 import '../orbit_theme.dart';
 import 'gap_slip.dart';
+import 'orbit_reading_button.dart';
 import 'scope_arc.dart';
 
 class OrbitInstrument extends StatefulWidget {
@@ -334,53 +335,11 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
                       left: noteLeft.toDouble(),
                       top: noteTop.toDouble(),
                       width: math.min(240, math.max(0, size.width - noteLeft)),
-                      child: TextButton(
-                        onPressed: widget.onInspect,
-                        style: TextButton.styleFrom(
-                          foregroundColor: widget.palette.ink,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          alignment: desktopOrbit
-                              ? Alignment.centerLeft
-                              : Alignment.center,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text.rich(
-                              TextSpan(
-                                children: [
-                                  TextSpan(
-                                    text: '${readingEntry!.key}  ',
-                                    style: TextStyle(
-                                      color: widget.palette.secondary,
-                                      fontStyle: FontStyle.italic,
-                                    ),
-                                  ),
-                                  TextSpan(
-                                    text: note,
-                                    style: TextStyle(
-                                      fontFamily: widget.palette.notationFont,
-                                      fontSize: desktopOrbit ? 20 : null,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if (_readingDetail(reading!, frame!)
-                                case final detail?)
-                              Text(
-                                detail,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: widget.palette.secondary,
-                                ),
-                              ),
-                          ],
-                        ),
+                      child: OrbitReadingButton(
+                        palette: widget.palette,
+                        frame: frame,
+                        onInspect: widget.onInspect,
+                        desktop: desktopOrbit,
                       ),
                     ),
                   if (guide != null && widget.guideReading != null)
@@ -506,30 +465,6 @@ class _OrbitInstrumentState extends State<OrbitInstrument> {
       ),
     ),
   );
-}
-
-String? _readingDetail(ReadingValue reading, ReadFrame frame) {
-  final parts = <String>[];
-  if (reading.kind == ReadingKind.value) {
-    if (reading.exact == true &&
-        reading.key != null &&
-        reading.key != reading.display) {
-      parts.add('= ${reading.key}');
-    }
-    if (reading.exact == true) parts.add('exact');
-    if (reading.exact == false) parts.add('≈');
-  }
-  final range = reading.from;
-  final model = frame.request.context.model;
-  if (range != null &&
-      range.document == '${model.study}:${model.id}' &&
-      range.start >= 0 &&
-      range.start <= model.source.length) {
-    final line =
-        '\n'.allMatches(model.source.substring(0, range.start)).length + 1;
-    parts.add('from line $line');
-  }
-  return parts.isEmpty ? null : parts.join('  ·  ');
 }
 
 Offset? _pointAt(

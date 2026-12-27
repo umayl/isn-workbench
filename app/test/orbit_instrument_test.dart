@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isn_workbench/canvas/falling_ball.dart';
 import 'package:isn_workbench/canvas/orbit_instrument.dart';
+import 'package:isn_workbench/canvas/orbit_reading_button.dart';
 import 'package:isn_workbench/canvas/scope_arc.dart';
 import 'package:isn_workbench/contracts/workbench.dart';
 import 'package:isn_workbench/orbit_theme.dart';
@@ -44,6 +45,86 @@ AxisCoordinate at(String value) =>
     (key: value, display: value, number: double.parse(value));
 
 void main() {
+  late OrbitTheme palette;
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    palette = await OrbitTheme.load(Brightness.dark);
+  });
+
+  testWidgets('long exact readings stay inspectable without a button pill', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    const fraction = '3004041937984268273/9223372036854775808';
+    ReadFrame frameFor(String display, String key) => (
+      request: (
+        ticket: 1,
+        context: (model: model, view: view, coordinate: at('2.25')),
+      ),
+      marks: <SceneMark>[],
+      readings: <String, ReadingValue>{
+        'height': (
+          kind: ReadingKind.value,
+          display: display,
+          exact: true,
+          key: key,
+          from: (document: 'test:1', start: 0, end: 1),
+        ),
+      },
+      diagnostics: <StudyDiagnostic>[],
+    );
+    var inspections = 0;
+    Future<void> show(ReadFrame frame) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 240,
+              child: OrbitReadingButton(
+                palette: palette,
+                frame: frame,
+                desktop: true,
+                onInspect: () => inspections++,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(frameFor(fraction, fraction));
+    expect(
+      find.textContaining('≈ 0.32569888', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.text('exact value on inspection  ·  from line 1'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp('exact value $fraction')),
+      findsOneWidget,
+    );
+    final button = tester.widget<TextButton>(find.byType(TextButton));
+    expect(
+      button.style!.overlayColor!.resolve({WidgetState.hovered}),
+      Colors.transparent,
+    );
+    await tester.tap(find.byType(TextButton));
+    await tester.pumpAndSettle();
+    expect(inspections, 1);
+    expect(find.text(fraction), findsOneWidget);
+    expect(find.text('Copy value'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    await show(frameFor('10000000000000000000', '10000000000000000000'));
+    expect(find.textContaining('1e+19', findRichText: true), findsOneWidget);
+    expect(find.textContaining('≈ 1e+19', findRichText: true), findsNothing);
+    await show(frameFor('1/10000000000000000000', '1/10000000000000000000'));
+    expect(find.textContaining('1e-19', findRichText: true), findsOneWidget);
+    expect(find.textContaining('≈ 1e-19', findRichText: true), findsNothing);
+    semantics.dispose();
+  });
+
   test('scope endpoints do not guess symbolic or malformed expressions', () {
     final bounded = literalScopeBounds('[1/2ₜ ⇒ 3ₜ]')!;
     expect((bounded.start, bounded.end, bounded.point), (0.5, 3.0, false));
@@ -170,7 +251,6 @@ mask() { [⇒] : signal(), }
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
-    final palette = await OrbitTheme.load(Brightness.dark);
     final mark = (
       id: 'plot',
       kind: MarkKind.dot,

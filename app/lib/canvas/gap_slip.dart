@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../orbit_theme.dart';
+import 'orbit_reading_button.dart' show unboxedActionStyle;
 
 class GapSlip extends StatelessWidget {
   const GapSlip({
@@ -57,9 +58,14 @@ class GapSlip extends StatelessWidget {
                 if (onOpenSource != null)
                   TextButton(
                     onPressed: onOpenSource,
+                    style: unboxedActionStyle(palette),
                     child: const Text('Show source'),
                   ),
-                TextButton(onPressed: onClose, child: const Text('Close')),
+                TextButton(
+                  onPressed: onClose,
+                  style: unboxedActionStyle(palette),
+                  child: const Text('Close'),
+                ),
               ],
             ),
           ],

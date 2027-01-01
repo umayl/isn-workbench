@@ -1,0 +1,3 @@
+layout_settings() {
+    [=>] : { direction: row, source_position: right, source_width: 360 },
+}

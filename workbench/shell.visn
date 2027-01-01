@@ -1,0 +1,25 @@
+// Earlier experimental shell marks, retained as an editable VISN example.
+// The current host uses camera() and layout_settings() instead.
+// Layout x/y are column weights; size is the upper inset in CSS pixels.
+shell_layout() {
+    [=>] : { mark: dot, x: 1.5, y: 1, size: 32 },
+}
+
+// Camera: x/y are unit scales, x2/y2 are the origin in SVG pixels.
+shell_camera() {
+    [=>] : { mark: line, x: 110, y: 55, x2: 65, y2: 340 },
+}
+
+shell_paper_light() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.941, g: 0.941, b: 0.922 } }, }
+shell_ink_light() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.09, g: 0.106, b: 0.11 } }, }
+shell_muted_light() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.36, g: 0.39, b: 0.39 } }, }
+shell_rule_light() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.714, g: 0.737, b: 0.725 } }, }
+shell_accent_light() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.192, g: 0.341, b: 0.416 } }, }
+shell_field_light() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.914, g: 0.922, b: 0.902 } }, }
+
+shell_paper_dark() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.09, g: 0.114, b: 0.118 } }, }
+shell_ink_dark() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.906, g: 0.914, b: 0.89 } }, }
+shell_muted_dark() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.635, g: 0.682, b: 0.667 } }, }
+shell_rule_dark() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.282, g: 0.337, b: 0.325 } }, }
+shell_accent_dark() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.663, g: 0.784, b: 0.784 } }, }
+shell_field_dark() { [=>] : { mark: dot, x: 0, y: 0, fill: { r: 0.125, g: 0.165, b: 0.161 } }, }

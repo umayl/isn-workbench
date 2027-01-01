@@ -1,0 +1,12 @@
+// These are ordinary VISN marks. Change them and the workbench changes.
+floor() {
+    [⇒] : { mark: line, x: 0, y: 0, x2: 4, y2: 0, size: 0.012 },
+}
+
+ordinate() {
+    [⇒] : { mark: line, x: t, y: 0, x2: t, y2: height(), size: 0.01 },
+}
+
+object() {
+    [⇒] : { mark: dot, x: t, y: height(), size: 0.2 },
+}

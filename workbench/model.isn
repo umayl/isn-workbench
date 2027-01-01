@@ -1,0 +1,6 @@
+// A falling object and its first rebound, in seconds.
+height() {
+    [0ₜ ⇒ 1ₜ] : 4.9 - 4.9·t²,
+    [1ₜ ⇒ 2ₜ] : 4.9·(t - 1) - 4.9·(t - 1)²,
+    [2ₜ ⇒] : 0,
+}

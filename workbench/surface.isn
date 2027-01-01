@@ -1,0 +1,30 @@
+// Native controls are bound by name; their behavior remains with the host.
+camera() {
+    [=>] : ui_camera(0, 4.6, -1.5, 5.5, 20),
+}
+
+domain() {
+    [=>] : ui_domain(0, 4),
+}
+
+surface_light() {
+    [=>] : {
+        theme: ui_theme(),
+        layout: layout_settings(),
+        components: { play: ui_button(0), editor: ui_editor(16, 0) },
+    },
+}
+
+surface_dark() {
+    [=>] : {
+        theme: {
+            background: { r: 0.09, g: 0.114, b: 0.118 },
+            foreground: { r: 0.906, g: 0.914, b: 0.89 },
+            accent: { r: 0.663, g: 0.784, b: 0.784 },
+            font_size: 16,
+            spacing: 12,
+        },
+        layout: layout_settings(),
+        components: { play: ui_button(0), editor: ui_editor(16, 0) },
+    },
+}

@@ -1,0 +1,9 @@
+// An alternative view of the same model. The host supplies t explicitly.
+object() {
+    [⇒] : {
+        mark: dot,
+        x: 2 + (1 + height()/5)·cos(t·1.5707963267948966),
+        y: 2 + (1 + height()/5)·sin(t·1.5707963267948966),
+        size: 0.2,
+    },
+}

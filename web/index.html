@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ISN workbench</title>
+  <link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+  <header class="masthead">
+    <span class="brand">ISN <span> / workbench</span></span>
+    <span class="masthead-note">A workspace for notation</span>
+    <button id="theme" class="plain" type="button" aria-label="Change colour scheme">◐ <span>Theme</span></button>
+  </header>
+  <main data-ui-layout="root">
+    <section class="study" data-ui-panel="content" aria-label="Live scene">
+      <div class="study-heading">
+        <div><h1>Workspace</h1><label class="view-label">View: <select id="view" aria-label="View"><option value="canvas.visn">Lanes</option><option value="orbit.visn">Orbit</option></select></label></div>
+        <div class="transport"><button id="play" data-ui-component="play" class="plain" type="button" aria-label="Play coordinate">▷ <span>Play</span></button></div>
+      </div>
+      <div class="reading">
+        <label for="coordinate">Coordinate · t</label>
+        <input id="coordinate" type="number" step="0.01" value="0.5" aria-label="Coordinate">
+        <span class="unit">t</span>
+      </div>
+      <div id="canvas" class="canvas" tabindex="0" role="application" aria-label="Scene. Drag horizontally or use arrow keys to change coordinate.">
+        <svg id="scene" viewBox="0 0 640 420" preserveAspectRatio="xMidYMid meet" aria-label="VISN scene"></svg>
+        <div class="canvas-hint">Drag to explore <span>·</span> ← → step</div>
+      </div>
+      <div class="scene-foot">
+        <div><span class="eyebrow">READING</span> <span id="selection">No mark selected</span></div>
+        <div id="result"></div>
+      </div>
+      <div id="status" class="status" role="status" aria-live="polite">Starting reader…</div>
+      <footer class="trail" aria-label="Choice trail">
+        <div class="trail-title">Choices</div>
+        <nav id="history" aria-label="Choices"><span class="trail-empty">Your choices appear here.</span></nav>
+        <div class="trail-actions"><button id="undo" class="plain" type="button" disabled>← Back</button><button id="redo" class="plain" type="button" disabled>Forward →</button></div>
+      </footer>
+    </section>
+    <div id="splitter" class="splitter" data-ui-panel="splitter" role="separator" tabindex="0" aria-label="Resize source panel" aria-orientation="vertical" aria-controls="source-panel" aria-valuemin="0" aria-valuemax="10000" aria-disabled="true"></div>
+    <aside id="source-panel" class="source" data-ui-panel="source" aria-label="Source editor">
+      <div class="source-head"><div><h2>Source</h2></div><label class="file-label">File <select id="files" aria-label="Source file"></select></label></div>
+      <p class="source-intro">The scene reads your edits.</p>
+      <details class="file-create">
+        <summary>New file</summary>
+        <form id="new-file"><label>File name <input id="new-name" required placeholder="name.isn"></label> <button type="submit" class="plain">Create</button></form>
+      </details>
+      <textarea id="editor" data-ui-component="editor" spellcheck="false" aria-label="Editable source" disabled></textarea>
+      <div class="source-foot"><span id="location">Edits are in memory</span><div class="file-actions"><label class="file-open">Open<input id="open" type="file" accept=".isn,.visn,text/plain"></label><button id="hook-view" class="plain" type="button">Hook view</button><button id="save" class="plain" type="button">Save copy</button><button id="restore" class="plain" type="button">Restore</button></div></div>
+    </aside>
+  </main>
+  <script type="module" src="/web/app.js"></script>
+</body>
+</html>

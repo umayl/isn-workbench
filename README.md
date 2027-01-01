@@ -4,7 +4,21 @@
 # ISN workbench
 The ISN workbench is meant to be a live surface over [ISN](https://github.com/umayl/isn) programs: readings drawn as views written in [VISN](https://github.com/umayl/visn), a trail of every choice made in a session that can be walked back, and edits made on a drawing written back into the notation as text. It is to add no meaning of its own: everything it shows will be a reading by the ISN core, so it is being built from the core outwards, one piece at a time, along [ROADMAP IV](https://github.com/umayl/isn/blob/main/ROADMAP.md#iv-workbench). Its planned home is isn-lang.org/workbench.
 
-The Flutter app runs in Chrome and opens a bundled falling-ball study. A Web Worker reads the study and its VISN view to draw the trajectory, the current reading and an authored gap. The shell on `main` mounts a source pane, the canvas, a scrubber and the trail; more surfaces are merged as code and not yet mounted, listed in [I](#i-what-exists). See [app/README.md](app/README.md) to run it and [the package contract](app/WORKBENCH-CONTRACT.md) for integration details.
+The current implementation is a self-hosted foundation: authored ISN/VISN files describe parts of the interface and views, while a native web host supplies editing, rendering and file access. It requires the sibling `visn-ui` library and bridge. The current visual shell is **unapproved**; the product and self-hosting are incomplete. Files, views and choices are currently held in memory.
+
+The earlier Flutter implementation is preserved in the repository as history, but is no longer the current workbench implementation. Sections I–IV below describe that earlier work; they are not a feature list or build guide for the new foundation.
+
+## Running the self-hosted foundation
+
+Place `visn-ui` alongside this repository. Install Node.js, Rust and the Rust `wasm32-unknown-unknown` target. From the `isn-workbench` directory:
+
+```sh
+npm run build
+npm test
+npm run dev
+```
+
+The build compiles the sibling `visn-ui` bridge to WebAssembly. Open `http://127.0.0.1:8501/`; the development server reads the sibling runtime and library files directly. The included sample can be edited in memory, and **Save copy** exports the selected source. This is a local development foundation, not a production release.
 
 ## Contents
 
